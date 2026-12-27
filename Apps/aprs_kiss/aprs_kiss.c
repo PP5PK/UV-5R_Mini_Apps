@@ -15,7 +15,7 @@
  * 2 steps through the known APRS frequencies of the world.
  * 3 types a frequency: eight digits (14557000 = 145.57000 MHz), * deletes, MENU ends early, EXIT cancels (2.12).
  * UP / DOWN step through the presets, or by 2.5 kHz when the frequency was typed (2.13).
- * * opens the setup: TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
+ * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
  * 0 clears the counters. 5 drops the link and starts advertising again.
  * 8 cycles the BLE advertising address (gBtRaw.addr, OpenUV 1.0.26+):
  * PUBLIC (2, default), STATIC (1, static random) or PRIVATE (0, rotating).
@@ -114,7 +114,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.26"
+#define APP_VERSION "2.27"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -261,7 +261,10 @@ typedef struct {
 	uint16_t last_len;                 /* its length, 0 none or not shown as station and distance */
 	uint8_t  view;                     /* active view: main, help, stations, messages (1.97) */
 	uint8_t  page;                     /* page of the help (2.16) */
-	uint8_t  set_row;                  /* row of the transmit settings (2.16) */
+	uint8_t  set_row;                  /* row of the setup screen (2.16) */
+	uint8_t  ed_on, ed_n;              /* its value is being changed (2.27), digits typed so far */
+	uint8_t  ed_bad;                   /* MENU found it out of range */
+	uint16_t ed_val;                   /* the new value, or the option's place in its list */
 	uint16_t set_txd, set_slot;        /* the user's transmit settings; the phone's KISS commands change w->kiss only */
 	uint8_t  set_p;
 	uint8_t  view_drawn;               /* which view is currently on screen */
@@ -1599,17 +1602,9 @@ static unsigned set_step(unsigned v, int up, unsigned step, unsigned lo, unsigne
 {
 	if (up)
 		return v + step > hi ? hi : v + step;
+	if (v <= lo)                               /* a smaller one can be typed */
+		return v;
 	return v < lo + step ? lo : v - step;
-}
-
-static void set_change(Work *w, int up)
-{
-	if (w->set_row == 0u)
-		w->set_txd = (uint16_t)set_step(w->set_txd, up, TXD_STEP, TXD_MIN, TXD_MAX);
-	else if (w->set_row == 1u)
-		w->set_p = (uint8_t)set_step(w->set_p, up, P_STEP, P_MIN, 255u);
-	else
-		w->set_slot = (uint16_t)set_step(w->set_slot, up, 10u, SLOT_MIN, SLOT_MAX);
 }
 
 static void set_default(Work *w)
@@ -1871,8 +1866,29 @@ static __attribute__((noinline)) void draw_help(Work *w)
 	pr(9, b, COLOR_DIM);
 }
 
-/* The rows of the setup screen (2.24): everything that can be set is here. 7, 8 and 9 are shortcuts to three of them. */
+/* The setup screen (2.24): everything that can be set. 7, 8 and 9 on the main screen are shortcuts to three of them.
+ * 2.27: numbered rows. UP / DOWN and MENU, or the row's number, open one; its value is then stepped or typed and only
+ * MENU puts it in. EXIT drops the change, and leaves from the list. */
 enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_BEACON, SET_UNITS, SET_ADDR, SET_ROWS };
+
+static unsigned set_get(const Work *w, unsigned row)
+{
+	switch (row) {
+	case SET_TXD:    return w->set_txd;
+	case SET_P:      return w->set_p;
+	case SET_SLOT:   return w->set_slot;
+	case SET_FILTER: return w->rxset;
+	case SET_BEACON: return w->bcn_mode & 3u;
+	case SET_UNITS:  return w->units % 3u;
+	default:         return 2u - w->addrmode % 3u;   /* PUBLIC first */
+	}
+}
+
+/* How many options a row has, 0: it is a number. */
+static unsigned set_count(unsigned row)
+{
+	return row <= SET_SLOT ? 0u : row <= SET_BEACON ? 4u : 3u;
+}
 
 static __attribute__((noinline)) void draw_set(Work *w)
 {
@@ -1886,31 +1902,51 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		"KEEP IT ON PUBLIC",
 	};
 	static const char FILT[RX_SETS][22] = { "AS THE RADIO HAS IT", "NO DE-EMPHASIS", "NO AUDIO FILTERS", "LESS GAIN" };
+	static const char HOW[SET_ROWS][22] = {
+		"UP/DN OR 100-1000",
+		"UP/DN OR 1-255",
+		"UP/DN OR 10-500",
+		"1=A 2=B 3=C 4=D",
+		"1=OFF 2=10 3=15 4=30",
+		"1=KM 2=MI 3=NM",
+		"1=PUB 2=STAT 3=PRIV",
+	};
 	const char *what = WHAT[w->set_row];
-	char b[40], *o;
-	unsigned r;
+	unsigned r, v = w->ed_on ? w->ed_val : set_get(w, w->set_row);
+	char b[48], *o;
 
 	clr("SETUP", link_name(w));
 	for (r = 0; r < SET_ROWS; r++) {
-		o = ps(b, r == w->set_row ? ">" : " ");
+		int here = r == w->set_row, typing = here && w->ed_on && w->ed_n;
+		unsigned x = here ? v : set_get(w, r);
+
+		o = ps(pi(ps(b, here ? ">" : " "), (int)r + 1), " ");
 		switch (r) {
-		case SET_TXD:    ps(pi(ps(o, "TXD     "), w->set_txd), " MS"); break;
-		case SET_P:      ps(pi(ps(pi(ps(o, "P       "), w->set_p), " ("), (int)((w->set_p + 1u) * 100u / 256u)), "%)"); break;
-		case SET_SLOT:   ps(pi(ps(o, "SLOT    "), w->set_slot), " MS"); break;
-		case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[w->rxset]); break;
-		case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[w->bcn_mode & 3u]); break;
-		case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[w->units % 3u]); break;
-		default:         ps(ps(o, "BT ADDR "), ADDR_TAG[w->addrmode % 3u]); break;
+		case SET_TXD:    o = pi(ps(o, "TXD     "), (int)x); ps(o, typing ? "_" : " MS"); break;
+		case SET_P:
+			o = pi(ps(o, "P       "), (int)x);
+			if (typing)
+				ps(o, "_");
+			else
+				ps(pi(ps(o, " ("), (int)((x + 1u) * 100u / 256u)), "%)");
+			break;
+		case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
+		case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
+		case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
+		case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
+		default:         ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
 		}
-		pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+		pr((int)r, b, !here ? COLOR_TEXT : w->ed_on ? COLOR_NOTICE : COLOR_RX);
 	}
 	if (w->set_row == SET_FILTER)
-		what = FILT[w->rxset];
+		what = FILT[v % RX_SETS];
 	else if (w->set_row == SET_BEACON)
-		what = !w->bcn_mode ? "NO AUTOMATIC BEACON" : w->bcn_len ? "SENT WITH NO PHONE ON" : "NEEDS A POSITION YET";
-	pr(7, what, COLOR_NOTICE);
-	pr(8, "MENU NEXT  UP/DN SET", COLOR_DIM);
-	pr(9, "0 DEFAULT  EXIT SAVE", COLOR_DIM);
+		what = !v ? "NO AUTOMATIC BEACON" : w->bcn_len ? "SENT WITH NO PHONE ON" : "NEEDS A POSITION YET";
+	if (w->ed_on && w->ed_bad)
+		what = "OUT OF RANGE";
+	pr(7, what, w->ed_on && w->ed_bad ? COLOR_TX : COLOR_FILTER);
+	pr(8, w->ed_on ? HOW[w->set_row] : "UP/DN+MENU OR 1-7", COLOR_DIM);
+	pr(9, w->ed_on ? "MENU OK  EXIT CANCEL" : "0 DEFAULT  EXIT BACK", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_stations(Work *w)
@@ -2335,40 +2371,123 @@ static int choose_addr(Work *w, unsigned mode)
 	return arm(w);
 }
 
-static void set_key(Work *w, KEY_Code_t k)
+static int key_digit(KEY_Code_t k)
 {
-	int up = k == KEY_UP;
+	static const uint8_t DIGIT[10] = { KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9 };
+	int i;
 
-	if (k == KEY_MENU) {
-		w->set_row = (uint8_t)((w->set_row + 1u) % SET_ROWS);
-		return;
+	for (i = 0; i < 10; i++)
+		if (k == DIGIT[i])
+			return i;
+	return -1;
+}
+
+/* Put a value in. 0: out of range, nothing changed. A value that is there already changes nothing: the receiver and the
+ * Bluetooth link go on. */
+static int set_put(Work *w, unsigned row, unsigned v)
+{
+	switch (row) {
+	case SET_TXD:
+		if (v < TXD_MIN || v > TXD_MAX)
+			return 0;
+		w->set_txd = (uint16_t)(v / 10u * 10u);    /* KISS counts in 10 ms */
+		break;
+	case SET_P:
+		if (!v || v > 255u)
+			return 0;
+		w->set_p = (uint8_t)v;
+		break;
+	case SET_SLOT:
+		if (v < SLOT_MIN || v > SLOT_MAX)
+			return 0;
+		w->set_slot = (uint16_t)(v / 10u * 10u);
+		break;
+	default:
+		if (v >= set_count(row))
+			return 0;
+		if (v == set_get(w, row))
+			return 1;
+		if (row == SET_FILTER)
+			rx_choose(w, v);
+		else if (row == SET_BEACON)
+			choose_beacon(w, v);
+		else if (row == SET_UNITS)
+			choose_units(w, v);
+		else
+			(void)choose_addr(w, 2u - v);
+		return 1;
 	}
-	if (k == KEY_0) {                          /* the row's own default */
-		switch (w->set_row) {
-		case SET_TXD:    w->set_txd = TXD_DEF; break;
-		case SET_P:      w->set_p = P_DEF; break;
-		case SET_SLOT:   w->set_slot = SLOT_DEF; break;
-		case SET_FILTER: rx_choose(w, 0); break;
-		case SET_BEACON: choose_beacon(w, 0); break;
-		case SET_UNITS:  choose_units(w, 0); break;
-		default:
-			if (w->addrmode != 2u)
-				(void)choose_addr(w, 2);
-			break;
-		}
+	set_apply(w);
+	w->own_dirty = 1;
+	return 1;
+}
+
+static void set_open(Work *w, unsigned row)
+{
+	w->set_row = (uint8_t)row;
+	w->ed_on = 1;
+	w->ed_n = w->ed_bad = 0;
+	w->ed_val = (uint16_t)set_get(w, row);
+}
+
+static void set_step_val(Work *w, int up)
+{
+	unsigned v = w->ed_val, n = set_count(w->set_row);
+
+	if (n)
+		v = (v + (up ? 1u : n - 1u)) % n;
+	else if (w->set_row == SET_TXD)
+		v = set_step(v, up, TXD_STEP, TXD_MIN, TXD_MAX);
+	else if (w->set_row == SET_SLOT)
+		v = set_step(v, up, 10u, SLOT_MIN, SLOT_MAX);
+	else
+		v = set_step(v, up, P_STEP, P_MIN, 255u);
+	w->ed_val = (uint16_t)v;
+	w->ed_n = 0;
+}
+
+/* Returns 1 when the screen is left. */
+static int set_key(Work *w, KEY_Code_t k)
+{
+	static const uint16_t DEF[SET_ROWS] = { TXD_DEF, P_DEF, SLOT_DEF, 0, 0, 0, 0 };
+	int dig = key_digit(k), up = k == KEY_UP;
+
+	if (!w->ed_on) {
+		if (k == KEY_EXIT || k == KEY_STAR)
+			return 1;
+		if (k == KEY_UP || k == KEY_DOWN)
+			w->set_row = (uint8_t)((w->set_row + (up ? SET_ROWS - 1u : 1u)) % SET_ROWS);
+		else if (k == KEY_MENU)
+			set_open(w, w->set_row);
+		else if (dig == 0)
+			(void)set_put(w, w->set_row, DEF[w->set_row]);
+		else if (dig > 0 && dig <= (int)SET_ROWS)
+			set_open(w, (unsigned)dig - 1u);
+		return 0;
+	}
+	w->ed_bad = 0;
+	if (k == KEY_EXIT) {
+		w->ed_on = 0;
+	} else if (k == KEY_MENU) {
+		if (set_put(w, w->set_row, w->ed_val))
+			w->ed_on = 0;
+		else
+			w->ed_bad = 1;
 	} else if (k == KEY_UP || k == KEY_DOWN) {
-		switch (w->set_row) {
-		case SET_FILTER: rx_choose(w, w->rxset + (up ? 1u : RX_SETS - 1u)); break;
-		case SET_BEACON: choose_beacon(w, w->bcn_mode + (up ? 1u : 3u)); break;
-		case SET_UNITS:  choose_units(w, w->units + (up ? 1u : 2u)); break;
-		case SET_ADDR:   (void)choose_addr(w, w->addrmode + (up ? 2u : 1u)); break;
-		default:         set_change(w, up); break;
+		set_step_val(w, up);
+	} else if (set_count(w->set_row)) {
+		if (dig > 0 && dig <= (int)set_count(w->set_row))
+			w->ed_val = (uint16_t)(dig - 1);
+	} else if (k == KEY_STAR) {
+		if (w->ed_n) {
+			w->ed_val /= 10u;
+			w->ed_n--;
 		}
-	} else {
-		return;
+	} else if (dig >= 0 && w->ed_n < 4u) {
+		w->ed_val = (uint16_t)((w->ed_n ? w->ed_val * 10u : 0u) + (unsigned)dig);
+		w->ed_n++;
 	}
-	if (w->set_row <= SET_SLOT)
-		set_apply(w);
+	return 0;
 }
 
 static AppsResult_t key(KEY_Code_t k)
@@ -2382,6 +2501,9 @@ static AppsResult_t key(KEY_Code_t k)
 			entry_key(s_w, k);
 		return APPS_STAY;
 	}
+	/* The help's first page lists the keys: they work from there too (2.27), and what they do shows on the main screen. */
+	if (s_w && s_w->view == VIEW_HELP && !s_w->page && !KEY_IS_LONG(k) && (key_digit(k) >= 0 || k == KEY_STAR))
+		s_w->view = VIEW_MAIN;
 	if (s_w && s_w->view == VIEW_HELP && !KEY_IS_LONG(k) && k != KEY_EXIT) {
 		if (k == KEY_AB || k == KEY_DOWN)
 			s_w->page = (uint8_t)((s_w->page + 1u) % HELP_PAGES);
@@ -2391,12 +2513,8 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	if (s_w && s_w->view == VIEW_SET && !KEY_IS_LONG(k)) {
-		if (k == KEY_EXIT || k == KEY_STAR) {
-			s_w->own_dirty = 1;        /* saved when the storage allows it */
+		if (set_key(s_w, k))
 			s_w->view = VIEW_MAIN;
-			return APPS_STAY;
-		}
-		set_key(s_w, k);
 		s_w->view_dirty = 1;
 		return APPS_STAY;
 	}
@@ -2499,7 +2617,7 @@ static AppsResult_t key(KEY_Code_t k)
 		break;
 	case KEY_STAR:
 		s_w->view = VIEW_SET;
-		s_w->set_row = 0;
+		s_w->set_row = s_w->ed_on = 0;
 		break;
 	case KEY_UP:
 		step_freq(s_w, 1);

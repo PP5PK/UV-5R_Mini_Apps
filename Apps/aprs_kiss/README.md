@@ -34,9 +34,24 @@ On the radio, set MODULATION to FM and BAT SAVE to OFF when the app runs in the 
 | 5 | Restart Bluetooth |
 | 6 | Messages and quick replies |
 | 7, 8, 9 | Auto beacon, Bluetooth address, units |
-| `*` | Setup: MENU next row, UP / DOWN change, 0 default, EXIT save |
+| `*` | Setup |
 | 0 | Clear the counters |
-| A/B | Help |
+| A/B | Help. The keys listed on its first page work from there too |
+
+## Setup menu
+
+Press a row's number, or go to it with UP / DOWN and press MENU. Then change the value with UP / DOWN or type it, and press
+MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on the list puts the row back to its default.
+
+| Row | Values |
+| --- | --- |
+| 1 TXD | 100 to 1000 ms before the data |
+| 2 P | 1 to 255, the chance to transmit in each slot: 63 is 25% |
+| 3 SLOT | 10 to 500 ms between tries |
+| 4 FILTER | A normal, B no de-emphasis, C no audio filters, D less gain |
+| 5 BEACON | off, 10, 15 or 30 minutes |
+| 6 UNITS | km, mi or nm |
+| 7 BT ADDR | public, static or private |
 
 ## Known limits
 
