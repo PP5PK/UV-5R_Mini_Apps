@@ -95,9 +95,14 @@ unsigned aprspos_source(const uint8_t *f, unsigned len, char *out)
 static int plain(const uint8_t *p, unsigned n, int32_t *lat, int32_t *lon)
 {
 	int ld, lm, lh, od, om, oh;
+	uint8_t q[19];
+	unsigned i;
 
 	if (n < 19u || p[4] != '.' || p[14] != '.')
 		return 0;
+	for (i = 0; i < 19u; i++)                  /* digits left out on purpose are spaces (2.32) */
+		q[i] = p[i] == ' ' ? '0' : (uint8_t)upcase((char)p[i]);
+	p = q;
 	ld = digits(p, 2); lm = digits(p + 2, 2); lh = digits(p + 5, 2);
 	od = digits(p + 9, 3); om = digits(p + 12, 2); oh = digits(p + 15, 2);
 	if (ld < 0 || lm < 0 || lh < 0 || od < 0 || om < 0 || oh < 0)
@@ -693,6 +698,15 @@ unsigned aprspos_comment(const uint8_t *f, unsigned len, char *out, unsigned cap
 		p++;
 	for (i = p; i < len && f[i] != '|' && f[i] != '\r' && f[i] != '\n'; i++)
 		;
+	if (f[at] == ';' && cap > 12u) {           /* an object: its name, then its text (2.32) */
+		unsigned k = readable(f + at + 1u, 9u, out, 10u);
+
+		while (k && out[k - 1u] == ' ')
+			k--;
+		out[k++] = ':';
+		out[k++] = ' ';
+		return k + readable(f + p, i - p, out + k, cap - k);
+	}
 	return readable(f + p, i - p, out, cap);
 }
 
@@ -738,4 +752,74 @@ int aprspos_set_source(uint8_t *f, unsigned len, const char *call)
 	if (len < 16u || !aprspos_call_ok(call))
 		return 0;
 	return put_ax25_addr(f + 7, call, f[13] & 1u, f[13] & 0x80u);
+}
+
+/* The packet inside an IGate's third-party packet, "}SOURCE>DEST,PATH:data", as a frame of its own without FCS and path
+ * (2.32), so that everything here reads it as if heard direct. Returns its length, 0 if f is not one. */
+unsigned aprspos_inner(const uint8_t *f, unsigned len, uint8_t *out, unsigned max)
+{
+	unsigned at = info_at(f, len), n, i, k;
+	const uint8_t *info, *p;
+	char src[10], dst[10];
+
+	if (!at || f[at] != '}')
+		return 0;
+	info = p = f + at;
+	n = len - at;
+	if (!third_party(&info, &n, src) || !n || n + 16u > max)
+		return 0;
+	for (i = 1u; p[i] != '>'; i++)
+		;
+	for (i++, k = 0; p[i] != ',' && p[i] != ':' && k < 9u; i++)
+		dst[k++] = (char)p[i];
+	dst[k] = 0;
+	for (i = 0; src[i] && src[i] != '-'; i++)
+		;
+	if (i > 6u || (src[i] && !digit((uint8_t)src[i + 1u])))
+		return 0;                          /* a name of the internet, not a callsign */
+	if (!put_ax25_addr(out, dst, 0, 1) || !put_ax25_addr(out + 7, src, 1, 0))
+		return 0;
+	out[14] = 0x03u;
+	out[15] = 0xF0u;
+	for (i = 0; i < n; i++)
+		out[16u + i] = info[i];
+	return 16u + n;
+}
+
+/* The data of a packet as it is, what can be shown of it. */
+unsigned aprspos_raw(const uint8_t *f, unsigned len, char *out, unsigned cap)
+{
+	unsigned at = info_at(f, len);
+
+	if (cap)
+		out[0] = 0;
+	return at ? readable(f + at, len - at, out, cap) : 0u;
+}
+
+static char *two(char *o, uint32_t v)
+{
+	*o++ = (char)('0' + v / 10u % 10u);
+	*o++ = (char)('0' + v % 10u);
+	return o;
+}
+
+static char *degrees(char *o, int32_t v, char plus, char minus)
+{
+	uint32_t a = (uint32_t)(v < 0 ? -v : v), m = a % (uint32_t)H_PER_DEG;
+
+	o += put_uint(o, a / (uint32_t)H_PER_DEG);
+	*o++ = ' ';
+	o = two(o, m / 100u);
+	*o++ = '.';
+	o = two(o, m % 100u);
+	*o++ = v < 0 ? minus : plus;
+	return o;
+}
+
+/* "26 08.96S 49 48.74W", at most 20 characters and the 0. */
+void aprspos_coords(int32_t lat, int32_t lon, char *out)
+{
+	out = degrees(out, lat, 'N', 'S');
+	*out++ = ' ';
+	*degrees(out, lon, 'E', 'W') = 0;
 }

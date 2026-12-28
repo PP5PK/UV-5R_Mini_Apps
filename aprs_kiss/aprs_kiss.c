@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.31"
+#define APP_VERSION "2.32"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -226,6 +226,7 @@ typedef struct {
 	int32_t  lat, lon;
 	uint8_t  has_pos;
 	char     text[64];                 /* what came with its position or status (2.31) */
+	char     raw[64];                  /* the start of its last packet, shown if there is no text (2.32) */
 } Station;
 
 typedef struct {
@@ -889,6 +890,8 @@ static __attribute__((noinline)) void record_station(Work *w, const uint8_t *fra
 		upstr(text);
 		set_text(s.text, sizeof s.text, text);
 	}
+	(void)aprspos_raw(frame, len, s.raw, sizeof s.raw);
+	upstr(s.raw);
 	w->sta[0] = s;
 	if (!w->sta_sel[0] && w->view == VIEW_ONE)
 		set_text(w->sta_sel, sizeof w->sta_sel, s.call);
@@ -1039,7 +1042,9 @@ static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, 
 static void heard(Work *w, const uint8_t *frame, unsigned len)
 {
 	char text[80];
-	unsigned n;
+	unsigned n, in;
+	const uint8_t *f = frame;              /* what the screens show */
+	unsigned flen = len;
 
 	w->nrx++;
 	/* The carrier is normally still there right after the frame: its level is the frame's signal strength. */
@@ -1049,17 +1054,24 @@ static void heard(Work *w, const uint8_t *frame, unsigned len)
 	w->rssi_ms = gAppsUptimeMs;
 	/* Line 5: source callsign and distance. A frame without a valid source keeps the old TNC2 text. */
 	record_station(w, frame, len);
-	handle_msg(w, frame, len);
+	/* From an IGate: the station whose packet it carries is the one to show (2.32). */
+	in = aprspos_inner(frame, len, w->scratch, sizeof w->scratch);
+	if (in) {
+		f = w->scratch;
+		flen = in;
+		record_station(w, f, flen);
+	}
 	w->last_len = 0;
-	if (aprspos_line(frame, len, w->own_known, w->own_lat, w->own_lon, w->units, text)) {
-		if (len <= sizeof w->last_frame) {
-			memcpy(w->last_frame, frame, len);
-			w->last_len = (uint16_t)len;
+	if (aprspos_line(f, flen, w->own_known, w->own_lat, w->own_lon, w->units, text)) {
+		if (flen <= sizeof w->last_frame) {
+			memcpy(w->last_frame, f, flen);
+			w->last_len = (uint16_t)flen;
 		}
 		set_text(w->last, sizeof w->last, text);
 	} else {
 		set_text(w->last, sizeof w->last, "AX.25 FRAME");
 	}
+	handle_msg(w, frame, len);
 	if (s_mode)
 		APP_ModeSay(w->last, COLOR_RX);
 	/* Nobody subscribed, or older frames are still waiting: keep it, so the order stays as heard. */
@@ -2500,13 +2512,21 @@ static __attribute__((noinline)) void draw_one(Work *w)
 	clr("STATION", link_name(w));
 	put_age(ps(ps(b, st->call), " "), st->ms);
 	pr(0, b, COLOR_RX);
-	*sta_dist(w, st, b) = 0;
-	line_put(line, w->own_known && st->has_pos ? b + 1 : st->has_pos ? "OWN POSITION UNKNOWN" : "NO POSITION");
-	pr(1, line, COLOR_FILTER);
-	if (st->text[0])
-		pr_wrap(3, 3, st->text, COLOR_TEXT);
-	else
-		pr(3, "NO TEXT WITH IT", COLOR_DIM);
+	if (st->has_pos) {
+		aprspos_coords(st->lat, st->lon, b);
+		pr(1, b, COLOR_FILTER);
+		*sta_dist(w, st, b) = 0;
+		line_put(line, w->own_known ? b + 1 : "YOUR POSITION UNKNOWN");
+		pr(2, line, COLOR_FILTER);
+	} else {
+		pr(1, "NO POSITION SENT YET", COLOR_FILTER);
+	}
+	if (st->text[0]) {
+		pr_wrap(4, 3, st->text, COLOR_TEXT);
+	} else {
+		pr(3, "NO TEXT. LAST PACKET:", COLOR_DIM);
+		pr_wrap(4, 3, st->raw, COLOR_DIM);
+	}
 	pr(8, "0 WRITE TO IT", COLOR_DIM);
 	pr(9, "UP/DN NEXT  EXIT BACK", COLOR_DIM);
 }

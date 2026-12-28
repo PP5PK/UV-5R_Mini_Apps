@@ -72,4 +72,10 @@ unsigned aprspos_set_comment(uint8_t *f, unsigned len, unsigned max, const char 
 int aprspos_call_ok(const char *call);
 int aprspos_set_source(uint8_t *f, unsigned len, const char *call);
 
+/* The packet inside an IGate's third-party packet, as a frame without FCS; 0: f is not one. */
+unsigned aprspos_inner(const uint8_t *f, unsigned len, uint8_t *out, unsigned max);
+unsigned aprspos_raw(const uint8_t *f, unsigned len, char *out, unsigned cap);
+/* Degrees and minutes; out holds 21 bytes. */
+void aprspos_coords(int32_t lat, int32_t lon, char *out);
+
 #endif

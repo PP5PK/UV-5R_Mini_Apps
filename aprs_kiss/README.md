@@ -97,6 +97,12 @@ goes to the phone.
 It names a best one after each has heard 100 transmissions, and only when the difference is larger than chance would explain.
 Stay on one frequency while it runs, with dual watch off. In the background, nothing is counted while the radio is on another one.
 
+## Stations
+
+Key 4 lists the last eight stations heard. MENU opens the marked one: its coordinates, the distance and direction from the
+last position the phone sent, and the text it sends. A station whose packet comes from an IGate is listed under its own
+callsign, and the IGate too. If a station sent no text yet, the start of its last packet is shown.
+
 ## Messages
 
 Key 6 shows the last four messages for your callsign, also those that an IGate brings from the internet. A message for the
