@@ -16,9 +16,9 @@
  * 3 types a frequency: eight digits (14557000 = 145.57000 MHz), * deletes, MENU ends early, EXIT cancels (2.12).
  * UP / DOWN step through the presets, or by 2.5 kHz when the frequency was typed (2.13).
  * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
- * 0 clears the counters. 5 drops the link and starts advertising again.
- * 8 cycles the BLE advertising address (gBtRaw.addr, OpenUV 1.0.26+):
- * PUBLIC (2, default), STATIC (1, static random) or PRIVATE (0, rotating).
+ * In the setup only (2.28): the receive tones, BT RESTART (drops the link and advertises again) and BT ADDR, the BLE
+ * advertising address (gBtRaw.addr, OpenUV 1.0.26+): PUBLIC (2, default), STATIC (1, static random), PRIVATE (0, rotating).
+ * 0 clears the counters.
  * EXIT: with a phone connected or the auto beacon on, the app goes on in the background (sending only on the frequency
  * it was left on); otherwise it closes. A message says which (2.13, 2.14).
  *
@@ -114,7 +114,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.27"
+#define APP_VERSION "2.28"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -132,6 +132,8 @@
  * 2.12: the receive filters and the gain are left as the firmware sets them. Without de-emphasis, without any filter and
  * with less gain it decoded the same (839 transmissions on one NRFB V0.05). */
 #define RX_SETS     4u
+#define RX_TONES    2u                       /* the chip's FFSK modes: 1200/1800 and 1200/2400 */
+#define RX_KINDS    (RX_SETS * RX_TONES)
 #define DX_GAP      1u                       /* dx_mend: more samples in a row gain nothing, only wrong packets */
 #define DX_MAX      (KISS_PAYLOAD_MAX + 2u)  /* longest frame kept, FCS included */
 #define DX_MIN      18u                      /* two addresses, control, one byte, FCS */
@@ -291,11 +293,12 @@ typedef struct {
 	uint32_t dx_win, dx_quiet;         /* window start, last carrier */
 	uint32_t dx_flag_ms, dx_on_ms;     /* last flag pair; start of the transmission it belongs to */
 	uint8_t  dx_on;                    /* this transmission is counted in nheard */
-	uint16_t nheard[RX_SETS];          /* transmissions with AX.25 flags heard, decoded or not, by filter */
-	uint16_t nok[RX_SETS];             /* packets decoded, by filter */
+	uint16_t nheard[RX_KINDS];         /* transmissions with AX.25 flags heard, decoded or not, by rx_kind() */
+	uint16_t nok[RX_KINDS];            /* packets decoded, by rx_kind() */
 	uint16_t keep2b;                   /* REG_2B as the firmware had it */
 	uint8_t  own2b;                    /* it is changed now */
 	uint8_t  rxset;                    /* the filter: 0 A to 3 D */
+	uint8_t  rxtone;                   /* the chip's tones: 0 1200/1800, 1 1200/2400 (2.28) */
 	uint16_t nbad, nmend;              /* frames of a whole number of bytes with a bad FCS; frames mended */
 	uint8_t  ent_on, ent_n;            /* a frequency is being typed (2.12), digits so far */
 	char     ent[ENTRY_N];
@@ -1016,6 +1019,16 @@ static const uint16_t SET_2B[RX_SETS]  = { 0x0000u, 0x0100u, 0x0700u, 0x0000u };
 static const uint16_t SET_58[RX_SETS]  = { 0x0300u, 0x0300u, 0x0300u, 0x0100u };
 static const char     SET_TAG[RX_SETS][10] = { "A NORMAL", "B NO DEEM", "C FLAT", "D LOW" };
 
+/* The chip has no Bell 202 (1200/2200 Hz) mode: 2200 is between the 1800 and the 2400 of the two it has. REG_58 bits
+ * 12-10 are the RX mode, 3-1 its bandwidth. */
+static const uint16_t TONE_58[RX_TONES] = { 7u << 10 | 1u << 1, 4u << 10 | 3u << 1 };
+static const char     TONE_TAG[RX_TONES][10] = { "1200/1800", "1200/2400" };
+
+static unsigned rx_kind(const Work *w)
+{
+	return w->rxset + RX_SETS * w->rxtone;
+}
+
 static void rx_filters(Work *w, int on)
 {
 	if (on && w->rxset) {
@@ -1059,10 +1072,11 @@ static void rx_stop(Work *w)
 	rx_filters(w, 0);
 }
 
-static void rx_choose(Work *w, unsigned set)
+static void rx_choose(Work *w, unsigned set, unsigned tone)
 {
 	rx_stop(w);
 	w->rxset = (uint8_t)(set % RX_SETS);
+	w->rxtone = (uint8_t)(tone % RX_TONES);
 	w->own_dirty = 1;                          /* saved when the storage allows it */
 	rx_start(w);
 }
@@ -1079,7 +1093,7 @@ static void rx_patch(const Work *w)
 	if ((r5d & DX_WINDOW) == DX_WINDOW && BK4819_ReadRegister(BK4819_REG_72) == DX_CLOCK)
 		return;
 	r59 = (uint16_t)(BK4819_ReadRegister(BK4819_REG_59) & 0x00FFu);
-	BK4819_WriteRegister(BK4819_REG_58, (uint16_t)((r58 & ~0x0300u) | SET_58[w->rxset]));
+	BK4819_WriteRegister(BK4819_REG_58, (uint16_t)((r58 & ~0x1F0Eu) | SET_58[w->rxset] | TONE_58[w->rxtone]));
 	BK4819_WriteRegister(BK4819_REG_72, DX_CLOCK);
 	BK4819_WriteRegister(BK4819_REG_5D, (uint16_t)(r5d | DX_WINDOW));
 	BK4819_WriteRegister(BK4819_REG_59, (uint16_t)(0x4000u | r59));
@@ -1091,7 +1105,7 @@ static void dx_heard(Work *w)
 	if (w->dx_on)
 		return;
 	w->dx_on = 1;
-	w->nheard[w->rxset]++;
+	w->nheard[rx_kind(w)]++;
 	w->dx_rssi = RADIO_Rssi();
 }
 
@@ -1192,7 +1206,7 @@ static void dx_frame(Work *w, Dx *x, unsigned n)
 	w->dx_last = f;
 	w->dx_ms = now;
 	dx_heard(w);
-	w->nok[w->rxset]++;
+	w->nok[rx_kind(w)]++;
 	if (mended)
 		w->nmend++;
 	heard(w, x->buf, n - 2u);
@@ -1648,8 +1662,10 @@ static void load_mode(Work *w)
 		return;
 	n = s->load(MODE_KEY, m, sizeof m);
 	/* 0x10 + the receive filter (2.11, 2.23); the RX mode of older versions is not used */
-	if (n && (m[0] & 0xF0u) == 0x10u && (m[0] & 0x0Fu) < RX_SETS)
-		w->rxset = m[0] & 0x0Fu;
+	if (n && (m[0] & 0xF0u) == 0x10u && (m[0] & 0x0Fu) < RX_KINDS) {
+		w->rxset = m[0] & 3u;
+		w->rxtone = m[0] >> 2 & 1u;        /* 2.28 */
+	}
 	if (n >= 10u && m[1] == 1u) {
 		w->own_lat = get32(m + 2);
 		w->own_lon = get32(m + 6);
@@ -1690,7 +1706,7 @@ static int save_mode(Work *w)
 
 	if (!s)
 		return 1;
-	m[0] = (uint8_t)(0x10u | w->rxset);
+	m[0] = (uint8_t)(0x10u | rx_kind(w));
 	m[1] = w->own_known;
 	put32(m + 2, w->own_lat);
 	put32(m + 6, w->own_lon);
@@ -1781,19 +1797,19 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
 
 /* The help (2.16): the keys, what the main screen shows, the counters, the transmit settings, and the rare counters. */
-#define HELP_PAGES 6u
+#define HELP_PAGES 7u
 #define HELP_ROWS  9u
 static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 	{
 		"1 SEND BEACON",
-		"2 PRESETS 3 TYPE FREQ",
+		"2 NEXT PRESET",
+		"3 TYPE A FREQUENCY",
 		"UP/DN PRESET OR 2.5K",
-		"4 STATIONS 6 MESSAGES",
-		"5 RESTART BLUETOOTH",
-		"7 AUTO BEACON 9 UNITS",
-		"8 BT ADDR: USE PUBLIC",
-		"* SETUP: ALL OPTIONS",
+		"4 STATIONS HEARD",
+		"6 MESSAGES",
+		"7 AUTO BEACON",
 		"0 CLEAR COUNTERS",
+		"* SETUP: ALL THE REST",
 	},
 	{
 		"TOP RIGHT: BLUETOOTH",
@@ -1839,6 +1855,17 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"* SETUP CHANGES IT",
 		"",
 	},
+	{
+		"RX: THE CHIP'S TONES",
+		"APRS SENDS 1200 AND",
+		"2200 HZ. THE CHIP HAS",
+		"ONLY 1200/1800 AND",
+		"1200/2400: TRY BOTH",
+		"SPEED: ALWAYS 1200BPS",
+		"HEARD AND % ARE KEPT",
+		" FOR EACH CHOICE",
+		"* SETUP CHANGES IT",
+	},
 };
 
 static __attribute__((noinline)) void draw_help(Work *w)
@@ -1862,14 +1889,15 @@ static __attribute__((noinline)) void draw_help(Work *w)
 		pi(ps(b, " FROM PHONE "), w->kiss.ignored);
 		pr(7, b, COLOR_TEXT);
 	}
-	ps(ps(pi(b, (int)w->page + 1), "/6"), " A/B NEXT EXIT END");
+	ps(ps(pi(b, (int)w->page + 1), "/7"), " A/B NEXT EXIT END");
 	pr(9, b, COLOR_DIM);
 }
 
-/* The setup screen (2.24): everything that can be set. 7, 8 and 9 on the main screen are shortcuts to three of them.
+/* The setup screen (2.24): everything that can be set. 7 on the main screen is a shortcut to one of them.
  * 2.27: numbered rows. UP / DOWN and MENU, or the row's number, open one; its value is then stepped or typed and only
- * MENU puts it in. EXIT drops the change, and leaves from the list. */
-enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_BEACON, SET_UNITS, SET_ADDR, SET_ROWS };
+ * MENU puts it in. EXIT drops the change, and leaves from the list.
+ * 2.28: an open row has a screen of its own that says what it does. The options that end the connection are only here. */
+enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_TONES, SET_BEACON, SET_UNITS, SET_ADDR, SET_RESTART, SET_ROWS };
 
 static unsigned set_get(const Work *w, unsigned row)
 {
@@ -1878,75 +1906,101 @@ static unsigned set_get(const Work *w, unsigned row)
 	case SET_P:      return w->set_p;
 	case SET_SLOT:   return w->set_slot;
 	case SET_FILTER: return w->rxset;
+	case SET_TONES:  return w->rxtone;
 	case SET_BEACON: return w->bcn_mode & 3u;
 	case SET_UNITS:  return w->units % 3u;
-	default:         return 2u - w->addrmode % 3u;   /* PUBLIC first */
+	case SET_ADDR:   return 2u - w->addrmode % 3u;   /* PUBLIC first */
+	default:         return 0;
 	}
 }
 
 /* How many options a row has, 0: it is a number. */
 static unsigned set_count(unsigned row)
 {
-	return row <= SET_SLOT ? 0u : row <= SET_BEACON ? 4u : 3u;
+	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES, 4, 3, 3, 1 };
+
+	return N[row];
+}
+
+/* One row: its number, its name and the value x. typing: digits are being typed. */
+static void set_line(char *b, unsigned row, unsigned x, int typing)
+{
+	char *o = ps(pi(b, (int)row + 1), " ");
+
+	switch (row) {
+	case SET_TXD:    o = pi(ps(o, "TXD     "), (int)x); ps(o, typing ? "_" : " MS"); break;
+	case SET_P:
+		o = pi(ps(o, "P       "), (int)x);
+		if (typing)
+			ps(o, "_");
+		else
+			ps(pi(ps(o, " ("), (int)((x + 1u) * 100u / 256u)), "%)");
+		break;
+	case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
+	case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
+	case SET_TONES:  ps(ps(o, "TONES   "), TONE_TAG[x % RX_TONES]); break;
+	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
+	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
+	case SET_ADDR:   ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
+	default:         ps(o, "BT RESTART"); break;
+	}
 }
 
 static __attribute__((noinline)) void draw_set(Work *w)
 {
-	static const char WHAT[SET_ROWS][22] = {
-		"LEAD-IN BEFORE DATA",
-		"TX CHANCE IN A SLOT",
-		"TIME BETWEEN TRIES",
-		"",
-		"",
-		"UNITS OF DISTANCE",
-		"KEEP IT ON PUBLIC",
+	static const char WHAT[SET_ROWS][4][22] = {
+		{ "TIME THE RADIO SENDS", "BEFORE THE DATA. MORE", "IF OTHERS MISS YOUR", "PACKETS." },
+		{ "CHANCE TO TRANSMIT IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE. LESS", "ON A BUSY CHANNEL." },
+		{ "TIME BETWEEN TRIES ON", "A FREE CHANNEL.", "", "" },
+		{ "", "", "", "" },
+		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN", "THE TWO: TRY BOTH." },
+		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
+		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
+		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC FOR", "APRSDROID. A CHANGE", "ENDS THE CONNECTION." },
+		{ "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN.", "" },
 	};
-	static const char FILT[RX_SETS][22] = { "AS THE RADIO HAS IT", "NO DE-EMPHASIS", "NO AUDIO FILTERS", "LESS GAIN" };
+	static const char FILT[RX_SETS][2][22] = {
+		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
+		{ "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
+		{ "WITHOUT ANY AUDIO", "FILTER." },
+		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
+	};
 	static const char HOW[SET_ROWS][22] = {
 		"UP/DN OR 100-1000",
 		"UP/DN OR 1-255",
 		"UP/DN OR 10-500",
 		"1=A 2=B 3=C 4=D",
+		"1=1800HZ 2=2400HZ",
 		"1=OFF 2=10 3=15 4=30",
 		"1=KM 2=MI 3=NM",
 		"1=PUB 2=STAT 3=PRIV",
+		"",
 	};
-	const char *what = WHAT[w->set_row];
-	unsigned r, v = w->ed_on ? w->ed_val : set_get(w, w->set_row);
-	char b[48], *o;
+	unsigned r;
+	char b[48];
 
 	clr("SETUP", link_name(w));
-	for (r = 0; r < SET_ROWS; r++) {
-		int here = r == w->set_row, typing = here && w->ed_on && w->ed_n;
-		unsigned x = here ? v : set_get(w, r);
-
-		o = ps(pi(ps(b, here ? ">" : " "), (int)r + 1), " ");
-		switch (r) {
-		case SET_TXD:    o = pi(ps(o, "TXD     "), (int)x); ps(o, typing ? "_" : " MS"); break;
-		case SET_P:
-			o = pi(ps(o, "P       "), (int)x);
-			if (typing)
-				ps(o, "_");
-			else
-				ps(pi(ps(o, " ("), (int)((x + 1u) * 100u / 256u)), "%)");
-			break;
-		case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
-		case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
-		case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
-		case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
-		default:         ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
+	if (!w->ed_on) {
+		for (r = 0; r < SET_ROWS; r++) {
+			b[0] = r == w->set_row ? '>' : ' ';
+			set_line(b + 1, r, set_get(w, r), 0);
+			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr((int)r, b, !here ? COLOR_TEXT : w->ed_on ? COLOR_NOTICE : COLOR_RX);
+		pr(9, "MENU/1-9 OPEN  0 DEF", COLOR_DIM);
+		return;
 	}
-	if (w->set_row == SET_FILTER)
-		what = FILT[v % RX_SETS];
-	else if (w->set_row == SET_BEACON)
-		what = !v ? "NO AUTOMATIC BEACON" : w->bcn_len ? "SENT WITH NO PHONE ON" : "NEEDS A POSITION YET";
-	if (w->ed_on && w->ed_bad)
-		what = "OUT OF RANGE";
-	pr(7, what, w->ed_on && w->ed_bad ? COLOR_TX : COLOR_FILTER);
-	pr(8, w->ed_on ? HOW[w->set_row] : "UP/DN+MENU OR 1-7", COLOR_DIM);
-	pr(9, w->ed_on ? "MENU OK  EXIT CANCEL" : "0 DEFAULT  EXIT BACK", COLOR_DIM);
+	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
+	pr(0, b, COLOR_NOTICE);
+	for (r = 0; r < 4u; r++)
+		pr((int)r + 2, w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
+	if (w->ed_bad)
+		pr(6, "OUT OF RANGE", COLOR_TX);
+	else if (w->set_row == SET_BEACON && !w->bcn_len)
+		pr(6, "NO POSITION YET", COLOR_TX);
+	pr(7, HOW[w->set_row], COLOR_TEXT);
+	if (!set_count(w->set_row))
+		pr(8, "* ERASES A DIGIT", COLOR_DIM);
+	pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_stations(Work *w)
@@ -2062,9 +2116,9 @@ static void draw(Work *w, int force)
 		}
 	}
 	line_put(lines[0], b);
-	o = ps(b, "RX 1200/2200");
+	o = ps(ps(ps(b, "RX "), TONE_TAG[w->rxtone]), "HZ");
 	if (w->bcn_mode)
-		ps(ps(o, " BCN "), BCN_TAG[w->bcn_mode & 3u]);
+		ps(ps(o, " BCN"), BCN_TAG[w->bcn_mode & 3u]);
 	line_put(lines[1], b);
 	ps(ps(b, "FILTER "), SET_TAG[w->rxset]);
 	line_put(lines[2], b);
@@ -2095,10 +2149,10 @@ static void draw(Work *w, int force)
 			line_put(lines[7], w->why[0] ? w->why : "READY");
 		}
 	}
-	/* Transmissions heard, how many of them were decoded (both with this filter), and the level of the last one heard. */
-	o = pi(ps(b, "HEARD "), w->nheard[w->rxset]);
-	if (w->nheard[w->rxset]) {
-		unsigned pc = (unsigned)w->nok[w->rxset] * 100u / w->nheard[w->rxset];
+	/* Transmissions heard, how many of them were decoded (both with this filter and these tones), and the level of the last one heard. */
+	o = pi(ps(b, "HEARD "), w->nheard[rx_kind(w)]);
+	if (w->nheard[rx_kind(w)]) {
+		unsigned pc = (unsigned)w->nok[rx_kind(w)] * 100u / w->nheard[rx_kind(w)];
 
 		o = ps(pi(ps(o, " "), (int)(pc > 100u ? 100u : pc)), "%");
 	}
@@ -2405,10 +2459,18 @@ static int set_put(Work *w, unsigned row, unsigned v)
 	default:
 		if (v >= set_count(row))
 			return 0;
+		if (row == SET_RESTART) {
+			drop_link(w);
+			if (arm(w))
+				say(w, "WAITING FOR PHONE", 0);
+			return 1;
+		}
 		if (v == set_get(w, row))
 			return 1;
 		if (row == SET_FILTER)
-			rx_choose(w, v);
+			rx_choose(w, v, w->rxtone);
+		else if (row == SET_TONES)
+			rx_choose(w, w->rxset, v);
 		else if (row == SET_BEACON)
 			choose_beacon(w, v);
 		else if (row == SET_UNITS)
@@ -2449,7 +2511,7 @@ static void set_step_val(Work *w, int up)
 /* Returns 1 when the screen is left. */
 static int set_key(Work *w, KEY_Code_t k)
 {
-	static const uint16_t DEF[SET_ROWS] = { TXD_DEF, P_DEF, SLOT_DEF, 0, 0, 0, 0 };
+	static const uint16_t DEF[SET_ROWS] = { TXD_DEF, P_DEF, SLOT_DEF };
 	int dig = key_digit(k), up = k == KEY_UP;
 
 	if (!w->ed_on) {
@@ -2459,7 +2521,7 @@ static int set_key(Work *w, KEY_Code_t k)
 			w->set_row = (uint8_t)((w->set_row + (up ? SET_ROWS - 1u : 1u)) % SET_ROWS);
 		else if (k == KEY_MENU)
 			set_open(w, w->set_row);
-		else if (dig == 0)
+		else if (dig == 0 && w->set_row != SET_RESTART)
 			(void)set_put(w, w->set_row, DEF[w->set_row]);
 		else if (dig > 0 && dig <= (int)SET_ROWS)
 			set_open(w, (unsigned)dig - 1u);
@@ -2502,7 +2564,7 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	}
 	/* The help's first page lists the keys: they work from there too (2.27), and what they do shows on the main screen. */
-	if (s_w && s_w->view == VIEW_HELP && !s_w->page && !KEY_IS_LONG(k) && (key_digit(k) >= 0 || k == KEY_STAR))
+	if (s_w && s_w->view == VIEW_HELP && !s_w->page && !KEY_IS_LONG(k) && ((key_digit(k) >= 0 && k != KEY_5 && k != KEY_8 && k != KEY_9) || k == KEY_STAR))
 		s_w->view = VIEW_MAIN;
 	if (s_w && s_w->view == VIEW_HELP && !KEY_IS_LONG(k) && k != KEY_EXIT) {
 		if (k == KEY_AB || k == KEY_DOWN)
@@ -2572,11 +2634,6 @@ static AppsResult_t key(KEY_Code_t k)
 		s_w->view = VIEW_STA;
 		s_w->view_dirty = 1;
 		break;
-	case KEY_5:
-		drop_link(s_w);
-		if (arm(s_w))
-			say(s_w, "WAITING FOR PHONE", 0);
-		break;
 	case KEY_6:
 		s_w->view = VIEW_MSG;
 		s_w->msg_sel = 0;
@@ -2588,23 +2645,6 @@ static AppsResult_t key(KEY_Code_t k)
 
 		choose_beacon(s_w, s_w->bcn_mode + 1u);
 		ps(ps(b, "BEACON "), BCN_TAG[s_w->bcn_mode]);
-		say(s_w, b, 0);
-		break;
-	}
-	case KEY_8: {
-		char b[16];
-
-		if (choose_addr(s_w, s_w->addrmode + 2u)) {
-			ps(ps(b, "ADDR "), ADDR_TAG[s_w->addrmode % 3u]);
-			say(s_w, b, 0);
-		}
-		break;
-	}
-	case KEY_9: {
-		char b[16];
-
-		choose_units(s_w, s_w->units + 1u);
-		ps(ps(b, "UNITS "), UNIT_TAG[s_w->units % 3u]);
 		say(s_w, b, 0);
 		break;
 	}
@@ -2699,4 +2739,4 @@ static void leave(void)
 }
 
 USER_APP_RX("APRS KISS", enter, key, tick, leave,
-	"1 BCN  2 PRESETS\n3 TYPE FREQUENCY\nUP/DN PRESET OR 2.5K\n4 STATIONS\n5 RESTART BLUETOOTH\n6 MSGS+REPLY\n7 AUTO BEACON\n8 ADDR  9 UNITS\n0 CLEAR  * SETUP\nA/B HELP  EXIT");
+	"1 BCN  2 PRESETS\n3 TYPE FREQUENCY\nUP/DN PRESET OR 2.5K\n4 STATIONS\n6 MSGS+REPLY\n7 AUTO BEACON\n0 CLEAR  * SETUP\nA/B HELP  EXIT");

@@ -10,7 +10,7 @@ It is a changed version of [APRS KISS 2.0](https://github.com/MegaTheLEGEND/UV-5
 - Receive. 1200/2200 Hz packets are sampled twice a bit and decoded in the app, the method of TNC BLE by
   [@jpontius](https://github.com/jpontius). One wrong sample in a packet is repaired.
 - A frequency can be typed, and UP / DOWN then step 2.5 kHz.
-- One setup menu for transmit timing, receive filter, auto beacon, units and Bluetooth address.
+- One setup menu for transmit timing, receive filter and tones, auto beacon, units and Bluetooth.
 - EXIT closes the app unless a phone is connected or the auto beacon is on. In the background it sends only on the frequency
   it was left on.
 - Six help pages on the radio.
@@ -31,10 +31,9 @@ On the radio, set MODULATION to FM and BAT SAVE to OFF when the app runs in the 
 | 3 | Type a frequency, eight digits: `14557000` is 145.570 MHz |
 | UP / DOWN | Presets, or 2.5 kHz steps after a typed frequency |
 | 4 | Stations heard |
-| 5 | Restart Bluetooth |
 | 6 | Messages and quick replies |
-| 7, 8, 9 | Auto beacon, Bluetooth address, units |
-| `*` | Setup |
+| 7 | Auto beacon |
+| `*` | Setup, with everything else |
 | 0 | Clear the counters |
 | A/B | Help. The keys listed on its first page work from there too |
 
@@ -49,9 +48,15 @@ MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on 
 | 2 P | 1 to 255, the chance to transmit in each slot: 63 is 25% |
 | 3 SLOT | 10 to 500 ms between tries |
 | 4 FILTER | A normal, B no de-emphasis, C no audio filters, D less gain |
-| 5 BEACON | off, 10, 15 or 30 minutes |
-| 6 UNITS | km, mi or nm |
-| 7 BT ADDR | public, static or private |
+| 5 TONES | 1200/1800 or 1200/2400, see below |
+| 6 BEACON | off, 10, 15 or 30 minutes |
+| 7 UNITS | km, mi or nm |
+| 8 BT ADDR | public, static or private |
+| 9 BT RESTART | ends the connection and waits for the phone again |
+
+APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200 is
+between the two. TONES picks one. It changes receive only: transmit is always 1200/2200. Which one decodes more has not been
+measured yet. The speed is a separate thing and is always 1200 bits/s; 9600 is not supported. The HEARD line counts each choice of FILTER and TONES on its own.
 
 ## Known limits
 
