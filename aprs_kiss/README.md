@@ -11,8 +11,9 @@ It is a changed version of [APRS KISS 2.0](https://github.com/MegaTheLEGEND/UV-5
   [@jpontius](https://github.com/jpontius). One wrong sample in a packet is repaired.
 - A frequency can be typed, and UP / DOWN then step 2.5 kHz.
 - One setup menu for transmit timing, receive filter and tones, auto beacon, units and Bluetooth.
-- EXIT closes the app unless a phone is connected or the auto beacon is on. In the background it sends only on the frequency
-  it was left on.
+- RX TEST compares the receive tones by itself, also in the background.
+- EXIT closes the app unless a phone is connected, the auto beacon is on or RX TEST is running. In the background it sends
+  only on the frequency it was left on.
 - Six help pages on the radio.
 
 ## Set up APRSdroid
@@ -48,15 +49,30 @@ MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on 
 | 2 P | 1 to 255, the chance to transmit in each slot: 63 is 25% |
 | 3 SLOT | 10 to 500 ms between tries |
 | 4 FILTER | A normal, B no de-emphasis, C no audio filters, D less gain |
-| 5 TONES | 1200/1800 or 1200/2400, see below |
+| 5 TONES | 1 to 4: which tones to listen for. 5: RX TEST. See below |
 | 6 BEACON | off, 10, 15 or 30 minutes |
 | 7 UNITS | km, mi or nm |
 | 8 BT ADDR | public, static or private |
 | 9 BT RESTART | ends the connection and waits for the phone again |
 
-APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200 is
-between the two. TONES picks one. It changes receive only: transmit is always 1200/2200. Which one decodes more has not been
-measured yet. The speed is a separate thing and is always 1200 bits/s; 9600 is not supported. The HEARD line counts each choice of FILTER and TONES on its own.
+APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200
+is between the two. TONES picks one. The choices with a + use the filter that the chip's modem has for the other pair;
+this has nothing to do with the channel being wide or narrow. 1200/1800 is the default. TONES changes receive only:
+transmit is always 1200/2200. Which one decodes more has not been measured yet. The speed is a separate thing and is
+always 1200 bits/s; 9600 is not supported. The HEARD line counts each choice of FILTER and TONES on its own.
+
+### RX TEST
+
+In the setup, press 5, 5 and MENU. The four choices take turns, a minute each, and the screen lists them with the best first:
+the part of the transmissions decoded and how many were heard. It changes over between packets, and what it decodes still
+goes to the phone.
+
+- UP / DOWN mark a line and MENU uses those tones from then on.
+- EXIT goes back to the main screen and the test goes on, also in the background. The setup, row 5, shows it again.
+- 0 stops the test and puts the tones back as they were. The results are cleared when a new test starts or the app closes.
+
+It names a best one after each has heard 100 transmissions, and only when the difference is larger than chance would explain.
+Stay on one frequency while it runs. In the background, nothing is counted while the radio is on another one.
 
 ## Known limits
 

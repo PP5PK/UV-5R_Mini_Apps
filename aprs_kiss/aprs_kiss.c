@@ -18,8 +18,9 @@
  * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
  * In the setup only (2.28): the receive tones, BT RESTART (drops the link and advertises again) and BT ADDR, the BLE
  * advertising address (gBtRaw.addr, OpenUV 1.0.26+): PUBLIC (2, default), STATIC (1, static random), PRIVATE (0, rotating).
+ * RX TEST in the setup compares the receive tones by itself (2.29).
  * 0 clears the counters.
- * EXIT: with a phone connected or the auto beacon on, the app goes on in the background (sending only on the frequency
+ * EXIT: with a phone connected, the auto beacon on or RX TEST running, the app goes on in the background (sending only on the frequency
  * it was left on); otherwise it closes. A message says which (2.13, 2.14).
  *
  * The phone:
@@ -114,7 +115,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.28"
+#define APP_VERSION "2.29"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -132,7 +133,11 @@
  * 2.12: the receive filters and the gain are left as the firmware sets them. Without de-emphasis, without any filter and
  * with less gain it decoded the same (839 transmissions on one NRFB V0.05). */
 #define RX_SETS     4u
-#define RX_TONES    2u                       /* the chip's FFSK modes: 1200/1800 and 1200/2400 */
+#define RX_TONES    4u                       /* the chip's FFSK modes, 1200/1800 and 1200/2400, each as made and with the other's filter */
+#define TEST_SLOT   60000u                   /* RX TEST: one choice of tones is on this long */
+#define TEST_LATE   15000u                   /* and at most this much longer on a channel that is never quiet */
+#define TEST_MIN    100u                     /* transmissions each must have heard before one is called the best */
+#define TEST_CAP    4000u                    /* enough: the counts stop here */
 #define RX_KINDS    (RX_SETS * RX_TONES)
 #define DX_GAP      1u                       /* dx_mend: more samples in a row gain nothing, only wrong packets */
 #define DX_MAX      (KISS_PAYLOAD_MAX + 2u)  /* longest frame kept, FCS included */
@@ -196,8 +201,8 @@ static int preset_of(uint32_t hz)
 }
 
 enum { RK_ACL = 1, RK_UP = 2, RK_DOWN = 3 };
-enum { BYE_STAY = 1, BYE_CLOSE = 2, BYE_BEACON = 3 };
-enum { VIEW_MAIN = 0, VIEW_HELP = 1, VIEW_STA = 2, VIEW_MSG = 3, VIEW_SET = 4 };
+enum { BYE_STAY = 1, BYE_CLOSE = 2, BYE_BEACON = 3, BYE_TEST = 4 };
+enum { VIEW_MAIN = 0, VIEW_HELP = 1, VIEW_STA = 2, VIEW_MSG = 3, VIEW_SET = 4, VIEW_TEST = 5 };
 #define BCN_MAX 128u
 #define STA_MAX 8u
 #define MSG_MAX 4u
@@ -298,7 +303,13 @@ typedef struct {
 	uint16_t keep2b;                   /* REG_2B as the firmware had it */
 	uint8_t  own2b;                    /* it is changed now */
 	uint8_t  rxset;                    /* the filter: 0 A to 3 D */
-	uint8_t  rxtone;                   /* the chip's tones: 0 1200/1800, 1 1200/2400 (2.28) */
+	uint8_t  rxtone;                   /* the chip's tones, a TONE_TAG number (2.28) */
+	uint8_t  test_on, test_back;       /* RX TEST runs (2.29); the tones to go back to */
+	uint8_t  test_sel;                 /* the line marked on its screen */
+	uint16_t test_n[RX_TONES];         /* transmissions heard and packets decoded with each */
+	uint16_t test_ok[RX_TONES];
+	uint32_t test_ms, test_slot;       /* start of the test, of the current minute */
+	uint32_t test_shown;               /* minutes as drawn */
 	uint16_t nbad, nmend;              /* frames of a whole number of bytes with a bad FCS; frames mended */
 	uint8_t  ent_on, ent_n;            /* a frequency is being typed (2.12), digits so far */
 	char     ent[ENTRY_N];
@@ -1020,9 +1031,10 @@ static const uint16_t SET_58[RX_SETS]  = { 0x0300u, 0x0300u, 0x0300u, 0x0100u };
 static const char     SET_TAG[RX_SETS][10] = { "A NORMAL", "B NO DEEM", "C FLAT", "D LOW" };
 
 /* The chip has no Bell 202 (1200/2200 Hz) mode: 2200 is between the 1800 and the 2400 of the two it has. REG_58 bits
- * 12-10 are the RX mode, 3-1 its bandwidth. */
-static const uint16_t TONE_58[RX_TONES] = { 7u << 10 | 1u << 1, 4u << 10 | 3u << 1 };
-static const char     TONE_TAG[RX_TONES][10] = { "1200/1800", "1200/2400" };
+ * 12-10 are the RX mode, 3-1 the filter of the chip's modem: 1 goes with 1200/1800, 3 with 1200/2400. The other
+ * two (+) swap the filters, to be tried (2.29). It has nothing to do with the channel being wide or narrow. */
+static const uint16_t TONE_58[RX_TONES] = { 7u << 10 | 1u << 1, 4u << 10 | 3u << 1, 7u << 10 | 3u << 1, 4u << 10 | 1u << 1 };
+static const char     TONE_TAG[RX_TONES][12] = { "1200/1800", "1200/2400", "1200/1800+", "1200/2400+" };
 
 static unsigned rx_kind(const Work *w)
 {
@@ -1072,13 +1084,103 @@ static void rx_stop(Work *w)
 	rx_filters(w, 0);
 }
 
+static void test_reset(Work *w)
+{
+	memset(w->test_n, 0, sizeof w->test_n);
+	memset(w->test_ok, 0, sizeof w->test_ok);
+	w->test_ms = w->test_slot = SYSTEM_Ms();
+	w->view_dirty = 1;
+}
+
 static void rx_choose(Work *w, unsigned set, unsigned tone)
 {
+	if (w->test_on && set != w->rxset)         /* counts with another filter don't compare */
+		test_reset(w);
 	rx_stop(w);
 	w->rxset = (uint8_t)(set % RX_SETS);
 	w->rxtone = (uint8_t)(tone % RX_TONES);
 	w->own_dirty = 1;                          /* saved when the storage allows it */
 	rx_start(w);
+}
+
+/* RX TEST (2.29): the four choices of tones take turns, a minute each, and count what they hear and decode. Only between
+ * transmissions, so that none is cut. It goes on with the screen left and in the background. */
+static void test_start(Work *w)
+{
+	w->test_on = 1;
+	w->test_back = w->rxtone;
+	w->test_sel = 0;
+	test_reset(w);
+}
+
+static void test_end(Work *w, unsigned tone)
+{
+	w->test_on = 0;
+	rx_choose(w, w->rxset, tone);
+}
+
+/* Not on another frequency behind the main screen, and not for ever. */
+static int test_counts(const Work *w)
+{
+	return w->test_on && !(w->behind && gVfo.freq != w->home_freq) && w->test_n[w->rxtone] < TEST_CAP;
+}
+
+static void test_tick(Work *w)
+{
+	uint32_t now = SYSTEM_Ms(), on = now - w->test_slot;
+
+	if (!w->test_on || !w->modem || on < TEST_SLOT || now - w->dx_flag_ms < 1000u)
+		return;
+	if (on < TEST_SLOT + TEST_LATE && (w->dx_on || RADIO_Carrier()))
+		return;
+	rx_stop(w);
+	w->rxtone = (uint8_t)((w->rxtone + 1u) % RX_TONES);
+	w->test_slot = now;
+	w->dx_on = 0;
+	w->view_dirty = 1;
+	rx_start(w);
+}
+
+static unsigned test_good(const Work *w, unsigned t)
+{
+	return w->test_ok[t] < w->test_n[t] ? w->test_ok[t] : w->test_n[t];
+}
+
+/* The tones in order, the one that decodes the largest part first. */
+static void test_order(const Work *w, uint8_t *o)
+{
+	unsigned i, k;
+
+	for (i = 0; i < RX_TONES; i++) {
+		for (k = i; k; k--) {
+			unsigned a = o[k - 1u];
+			uint32_t was = (uint32_t)test_good(w, a) * (w->test_n[i] ? w->test_n[i] : 1u);
+			uint32_t is = (uint32_t)test_good(w, i) * (w->test_n[a] ? w->test_n[a] : 1u);
+
+			if (was >= is)
+				break;
+			o[k] = (uint8_t)a;
+		}
+		o[k] = (uint8_t)i;
+	}
+}
+
+/* 0: too few heard yet; 1: the first two are too close, the difference may be chance; 2: the first is the best (the
+ * difference is over two standard deviations, and it decoded no fewer packets than any other: a choice that only hears
+ * fewer transmissions is not better). */
+static int test_verdict(const Work *w, const uint8_t *o)
+{
+	uint64_t n1 = w->test_n[o[0]], n2 = w->test_n[o[1]], k1 = test_good(w, o[0]), k2 = test_good(w, o[1]), d;
+	unsigned i;
+
+	for (i = 0; i < RX_TONES; i++)
+		if (w->test_n[i] < TEST_MIN)
+			return 0;
+	for (i = 1; i < RX_TONES; i++)
+		if (test_good(w, o[i]) > k1)
+			return 1;
+	d = k1 * n2 - k2 * n1;
+	return d * d * (n1 + n2) > 4u * (k1 + k2) * (n1 + n2 - k1 - k2) * n1 * n2 ? 2 : 1;
 }
 
 /* The firmware writes its own bit clock and window at every arm: put ours in and restart the FIFO. Once they are
@@ -1106,6 +1208,10 @@ static void dx_heard(Work *w)
 		return;
 	w->dx_on = 1;
 	w->nheard[rx_kind(w)]++;
+	if (test_counts(w)) {
+		w->test_n[w->rxtone]++;
+		w->view_dirty = 1;
+	}
 	w->dx_rssi = RADIO_Rssi();
 }
 
@@ -1207,6 +1313,10 @@ static void dx_frame(Work *w, Dx *x, unsigned n)
 	w->dx_ms = now;
 	dx_heard(w);
 	w->nok[rx_kind(w)]++;
+	if (test_counts(w)) {
+		w->test_ok[w->rxtone]++;
+		w->view_dirty = 1;
+	}
 	if (mended)
 		w->nmend++;
 	heard(w, x->buf, n - 2u);
@@ -1526,6 +1636,7 @@ static void work(Work *w)
 {
 	pump_in(w);
 	poll_rx(w);
+	test_tick(w);
 	try_tx(w);
 	try_beacon(w);
 	pump_cache(w);
@@ -1664,7 +1775,7 @@ static void load_mode(Work *w)
 	/* 0x10 + the receive filter (2.11, 2.23); the RX mode of older versions is not used */
 	if (n && (m[0] & 0xF0u) == 0x10u && (m[0] & 0x0Fu) < RX_KINDS) {
 		w->rxset = m[0] & 3u;
-		w->rxtone = m[0] >> 2 & 1u;        /* 2.28 */
+		w->rxtone = m[0] >> 2 & 3u;        /* 2.28 */
 	}
 	if (n >= 10u && m[1] == 1u) {
 		w->own_lat = get32(m + 2);
@@ -1706,7 +1817,7 @@ static int save_mode(Work *w)
 
 	if (!s)
 		return 1;
-	m[0] = (uint8_t)(0x10u | rx_kind(w));
+	m[0] = (uint8_t)(0x10u | w->rxset | (w->test_on ? w->test_back : w->rxtone) << 2);
 	m[1] = w->own_known;
 	put32(m + 2, w->own_lat);
 	put32(m + 6, w->own_lon);
@@ -1860,11 +1971,11 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"APRS SENDS 1200 AND",
 		"2200 HZ. THE CHIP HAS",
 		"ONLY 1200/1800 AND",
-		"1200/2400: TRY BOTH",
+		"1200/2400. + HAS THE",
+		"OTHER PAIR'S FILTER",
 		"SPEED: ALWAYS 1200BPS",
-		"HEARD AND % ARE KEPT",
-		" FOR EACH CHOICE",
-		"* SETUP CHANGES IT",
+		"* SETUP, 5 CHANGES IT",
+		" AND HAS A TEST",
 	},
 };
 
@@ -1906,7 +2017,7 @@ static unsigned set_get(const Work *w, unsigned row)
 	case SET_P:      return w->set_p;
 	case SET_SLOT:   return w->set_slot;
 	case SET_FILTER: return w->rxset;
-	case SET_TONES:  return w->rxtone;
+	case SET_TONES:  return w->test_on ? RX_TONES : w->rxtone;
 	case SET_BEACON: return w->bcn_mode & 3u;
 	case SET_UNITS:  return w->units % 3u;
 	case SET_ADDR:   return 2u - w->addrmode % 3u;   /* PUBLIC first */
@@ -1917,7 +2028,7 @@ static unsigned set_get(const Work *w, unsigned row)
 /* How many options a row has, 0: it is a number. */
 static unsigned set_count(unsigned row)
 {
-	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES, 4, 3, 3, 1 };
+	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 3, 1 };   /* one more of TONES: RX TEST */
 
 	return N[row];
 }
@@ -1938,7 +2049,7 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 		break;
 	case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
 	case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
-	case SET_TONES:  ps(ps(o, "TONES   "), TONE_TAG[x % RX_TONES]); break;
+	case SET_TONES:  ps(ps(o, "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
 	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
 	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
 	case SET_ADDR:   ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
@@ -1953,7 +2064,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		{ "CHANCE TO TRANSMIT IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE. LESS", "ON A BUSY CHANNEL." },
 		{ "TIME BETWEEN TRIES ON", "A FREE CHANNEL.", "", "" },
 		{ "", "", "", "" },
-		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN", "THE TWO: TRY BOTH." },
+		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN.", "+ OTHER PAIR'S FILTER" },
 		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
 		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
 		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC FOR", "APRSDROID. A CHANGE", "ENDS THE CONNECTION." },
@@ -1965,12 +2076,13 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		{ "WITHOUT ANY AUDIO", "FILTER." },
 		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
 	};
+	static const char TEST[4][22] = { "THE FOUR TAKE TURNS,", "A MINUTE EACH, AND", "ARE COMPARED. TAKES", "AN HOUR OR MORE." };
 	static const char HOW[SET_ROWS][22] = {
 		"UP/DN OR 100-1000",
 		"UP/DN OR 1-255",
 		"UP/DN OR 10-500",
 		"1=A 2=B 3=C 4=D",
-		"1=1800HZ 2=2400HZ",
+		"UP/DN OR 1-4  5=TEST",
 		"1=OFF 2=10 3=15 4=30",
 		"1=KM 2=MI 3=NM",
 		"1=PUB 2=STAT 3=PRIV",
@@ -1992,7 +2104,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
 	pr(0, b, COLOR_NOTICE);
 	for (r = 0; r < 4u; r++)
-		pr((int)r + 2, w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
+		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
 	if (w->ed_bad)
 		pr(6, "OUT OF RANGE", COLOR_TX);
 	else if (w->set_row == SET_BEACON && !w->bcn_len)
@@ -2001,6 +2113,36 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	if (!set_count(w->set_row))
 		pr(8, "* ERASES A DIGIT", COLOR_DIM);
 	pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
+}
+
+static __attribute__((noinline)) void draw_test(Work *w, int anew)
+{
+	uint8_t o[RX_TONES];
+	unsigned i;
+	char b[48], *q;
+	int v;
+
+	test_order(w, o);
+	if (anew)
+		clr("RX TEST", link_name(w));
+	for (i = 0; i < RX_TONES; i++) {
+		unsigned t = o[i], n = w->test_n[t], pc = n ? test_good(w, t) * 100u / n : 0u;
+
+		q = ps(ps(ps(ps(b, t == w->test_sel ? ">" : " "), TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
+		q = ps(pi(q, (int)pc), "% ");
+		pi(q, (int)n);
+		pr((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT);
+	}
+	v = test_verdict(w, o);
+	if (v == 2)
+		ps(ps(b, "BEST: "), TONE_TAG[o[0]]);
+	pr(5, v == 2 ? b : v ? "TOO CLOSE TO SAY" : "NOT ENOUGH HEARD YET", v == 2 ? COLOR_RX : COLOR_NOTICE);
+	ps(ps(b, "NOW: "), TONE_TAG[w->rxtone]);
+	pr(6, b, COLOR_FILTER);
+	ps(pi(ps(b, "TIME: "), (int)w->test_shown), " MIN");
+	pr(7, b, COLOR_FILTER);
+	pr(8, "MENU USE  0 STOP", COLOR_DIM);
+	pr(9, "EXIT: IT GOES ON", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_stations(Work *w)
@@ -2081,6 +2223,10 @@ static void draw(Work *w, int force)
 	const char *right = link_name(w);
 	int r;
 
+	if (w->view == VIEW_TEST && w->test_shown != (SYSTEM_Ms() - w->test_ms) / 60000u) {
+		w->test_shown = (SYSTEM_Ms() - w->test_ms) / 60000u;
+		w->view_dirty = 1;
+	}
 	if (w->view != VIEW_MAIN) {
 		int aged = (w->view == VIEW_STA || w->view == VIEW_MSG) &&
 			   (uint32_t)(gAppsUptimeMs - w->view_ms) >= 5000u;
@@ -2090,6 +2236,8 @@ static void draw(Work *w, int force)
 				draw_help(w);
 			else if (w->view == VIEW_SET)
 				draw_set(w);
+			else if (w->view == VIEW_TEST)
+				draw_test(w, force || w->view_drawn != w->view);
 			else if (w->view == VIEW_STA)
 				draw_stations(w);
 			else
@@ -2116,11 +2264,13 @@ static void draw(Work *w, int force)
 		}
 	}
 	line_put(lines[0], b);
-	o = ps(ps(ps(b, "RX "), TONE_TAG[w->rxtone]), "HZ");
+	o = ps(ps(ps(b, "RX "), TONE_TAG[w->rxtone]), w->rxtone < 2u ? "HZ" : "");   /* no room for it after a + */
 	if (w->bcn_mode)
 		ps(ps(o, " BCN"), BCN_TAG[w->bcn_mode & 3u]);
 	line_put(lines[1], b);
-	ps(ps(b, "FILTER "), SET_TAG[w->rxset]);
+	o = ps(ps(b, "FILTER "), SET_TAG[w->rxset]);
+	if (w->test_on)
+		ps(o, " TEST");
 	line_put(lines[2], b);
 	o = pi(ps(b, "TXD"), w->kiss.txdelay_ms);
 	o = kv(o, 'P', w->kiss.persist);
@@ -2467,10 +2617,17 @@ static int set_put(Work *w, unsigned row, unsigned v)
 		}
 		if (v == set_get(w, row))
 			return 1;
+		if (row == SET_TONES) {
+			if (v == RX_TONES) {
+				test_start(w);
+				w->view = VIEW_TEST;
+			} else {
+				test_end(w, v);
+			}
+			return 1;
+		}
 		if (row == SET_FILTER)
 			rx_choose(w, v, w->rxtone);
-		else if (row == SET_TONES)
-			rx_choose(w, w->rxset, v);
 		else if (row == SET_BEACON)
 			choose_beacon(w, v);
 		else if (row == SET_UNITS)
@@ -2487,6 +2644,10 @@ static int set_put(Work *w, unsigned row, unsigned v)
 static void set_open(Work *w, unsigned row)
 {
 	w->set_row = (uint8_t)row;
+	if (row == SET_TONES && w->test_on) {      /* it runs: its screen */
+		w->view = VIEW_TEST;
+		return;
+	}
 	w->ed_on = 1;
 	w->ed_n = w->ed_bad = 0;
 	w->ed_val = (uint16_t)set_get(w, row);
@@ -2552,6 +2713,28 @@ static int set_key(Work *w, KEY_Code_t k)
 	return 0;
 }
 
+/* MENU: the marked tones from now on. 0: as before the test. EXIT: the test goes on. */
+static void test_key(Work *w, KEY_Code_t k)
+{
+	uint8_t o[RX_TONES];
+	unsigned i;
+
+	if (k == KEY_UP || k == KEY_DOWN) {
+		test_order(w, o);
+		for (i = 0; i < RX_TONES && o[i] != w->test_sel; i++)
+			;
+		w->test_sel = o[(i + (k == KEY_UP ? RX_TONES - 1u : 1u)) % RX_TONES];
+	} else if (k == KEY_MENU || k == KEY_0) {
+		test_end(w, k == KEY_MENU ? w->test_sel : w->test_back);
+		say(w, k == KEY_MENU ? "TONES CHOSEN" : "TEST STOPPED", 0);
+		w->view = VIEW_MAIN;
+	} else if (k == KEY_EXIT) {
+		say(w, "TEST GOES ON", 0);
+		w->view = VIEW_MAIN;
+	}
+	w->view_dirty = 1;
+}
+
 static AppsResult_t key(KEY_Code_t k)
 {
 	if (s_w)
@@ -2572,6 +2755,11 @@ static AppsResult_t key(KEY_Code_t k)
 		else if (k == KEY_UP)
 			s_w->page = (uint8_t)((s_w->page + HELP_PAGES - 1u) % HELP_PAGES);
 		s_w->view_dirty = 1;
+		return APPS_STAY;
+	}
+	if (s_w && s_w->view == VIEW_TEST) {
+		if (!KEY_IS_LONG(k))
+			test_key(s_w, k);
 		return APPS_STAY;
 	}
 	if (s_w && s_w->view == VIEW_SET && !KEY_IS_LONG(k)) {
@@ -2606,9 +2794,9 @@ static AppsResult_t key(KEY_Code_t k)
 	if (k == KEY_EXIT) {
 		if (!s_w)
 			return APPS_EXIT;
-		/* With a phone connected, or an automatic beacon that has a position to send, the app goes on in the
-		 * background; otherwise it closes (2.13, 2.14). */
-		s_w->bye = s_w->up ? BYE_STAY : s_w->bcn_mode && s_w->bcn_len ? BYE_BEACON : BYE_CLOSE;
+		/* With a phone connected, an automatic beacon that has a position to send, or RX TEST, the app goes on
+		 * in the background; otherwise it closes (2.13, 2.14, 2.29). */
+		s_w->bye = s_w->up ? BYE_STAY : s_w->bcn_mode && s_w->bcn_len ? BYE_BEACON : s_w->test_on ? BYE_TEST : BYE_CLOSE;
 		s_w->bye_drawn = 0;
 		s_w->bye_ms = gAppsUptimeMs;
 		return APPS_STAY;
@@ -2686,8 +2874,10 @@ static void draw_bye(Work *w)
 		if (w->bye == BYE_BEACON)
 			ps(ps(b, "AUTO BEACON "), BCN_TAG[w->bcn_mode & 3u]);
 		else
-			ps(b, "PHONE CONNECTED");
+			ps(b, w->bye == BYE_TEST ? "RX TEST IS ON" : "PHONE CONNECTED");
 		pr(3, b, COLOR_RX);
+		if (w->test_on && w->bye != BYE_TEST)
+			pr(4, "RX TEST IS ON", COLOR_RX);
 		pr(5, "GOING ON IN THE", COLOR_TEXT);
 		pr(6, "BACKGROUND", COLOR_TEXT);
 		put_freq(ps(b, "TX ONLY ON "), gVfo.freq);
