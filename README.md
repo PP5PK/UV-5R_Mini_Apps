@@ -4,7 +4,7 @@ Apps written or changed by PP5PK for the Baofeng UV-5R Mini running the [Open UV
 
 | App | What it is | Folder |
 | --- | --- | --- |
-| APRS KISS | Bluetooth KISS TNC for APRSdroid and other APRS apps | [Apps/aprs_kiss](Apps/aprs_kiss) |
+| APRS KISS | Bluetooth KISS TNC for APRSdroid and other APRS apps | [aprs_kiss](aprs_kiss) |
 
 ## Install
 
@@ -21,4 +21,4 @@ else's work keeps its own license, in its folder:
 
 - **APRS KISS** is based on the app by [@runestone74](https://github.com/runestone74) from
   [UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps): MIT with the Commons Clause and a credit condition.
-  You may use, change and share it, but not sell it. See its [LICENSE.md](Apps/aprs_kiss/LICENSE.md).
+  You may use, change and share it, but not sell it. See its [LICENSE.md](aprs_kiss/LICENSE.md).
