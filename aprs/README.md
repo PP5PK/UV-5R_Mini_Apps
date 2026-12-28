@@ -2,7 +2,7 @@
 
 APRS on the UV-5R Mini, with or without a phone: the stations heard, beacons, and messages that are read and written on the
 radio. With a phone it is also a Bluetooth KISS TNC, so an app such as APRSdroid sends and receives through the radio. It needs
-system 1.0.26 or newer.
+system 1.0.27 or newer.
 
 It goes on from [APRS KISS](../aprs_kiss) 2.40, which stays as it is. That one is based on
 [APRS KISS 2.0](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/main/aprs_kiss) by
@@ -115,8 +115,8 @@ Key 6 lists the last eight messages, received and sent, with the other station's
 
 | In the list | What it is |
 | --- | --- |
-| `RADIO` or `PHONE` | received for the radio's callsign or for the phone's. `IN` if both use the same |
-| blue, then white | not read yet, read |
+| `NEW`, blue | received, not read yet |
+| `RADIO` or `PHONE`, white | read, received for the radio's callsign or for the phone's. `IN` if both use the same |
 | `TX1/4`, yellow | sent from here, the try it is at: up to four, until the other station acknowledges it |
 | `ACK`, green | delivered, the acknowledgement came |
 | `NOACK`, orange | no acknowledgement after the last try. It may have arrived all the same |
@@ -138,6 +138,7 @@ text, EXIT drops it. Text is in capitals and without accents.
 ## Known limits
 
 Transmit works on the air on an NRFB radio (firmware V0.05). Receive is still weak: next to a 5 W digipeater, 17% of the
-transmissions heard were decoded. It has not been measured yet away from strong signals.
+transmissions heard were decoded. That was counted before 0.2, which could count one transmission more than once, so the real
+part is somewhat higher. It has not been measured yet away from strong signals.
 
 `BEACON` sends the last position the phone app sent; the radio has no GPS.

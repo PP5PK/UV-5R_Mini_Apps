@@ -121,8 +121,8 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "0.1"
-#define APP_SYSTEM "1.0.26"
+#define APP_VERSION "0.2"
+#define APP_SYSTEM "1.0.27"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
 
@@ -1643,6 +1643,9 @@ static void dx_poll(Work *w)
 		for (i = n - d; i < n; i++)
 			dx_word(w, v[i]);
 	}
+	/* Decoding took time and may have set dx_flag_ms: with the older time the differences below would wrap around, and the
+	 * transmission would end in its middle, to be counted again, not mended and drawn over (0.2). */
+	now = SYSTEM_Ms();
 	/* A window ends after 6.8 s wherever it is, maybe in a packet: start an old one again in a quiet moment. */
 	if (RADIO_Carrier())
 		w->dx_quiet = now;
@@ -2300,7 +2303,7 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		" TX1/4 YELLOW: TRIES",
 		" ACK GREEN: ARRIVED",
 		" NOACK ORANGE",
-		"RECEIVED: BLUE NEW",
+		"NEW: NOT READ YET",
 		"4 STATIONS WITH A",
 		" POSITION OR A TEXT",
 		"YOUR CALL, BEACON,",
@@ -2758,7 +2761,8 @@ static uint16_t msg_color(const Msg *m)
 }
 
 /* The list (2.33): who, for the radio or the phone or sent from here, and how long ago. Sent ones have the color of their
- * fate: yellow under way, green acknowledged, orange no ack after the last try, red refused. Unread ones are blue. */
+ * fate: yellow under way, green acknowledged, orange no ack after the last try, red refused. Unread ones are blue and say NEW
+ * instead (0.2). */
 static __attribute__((noinline)) void draw_messages(Work *w)
 {
 	char b[48], a[12], t[6];
@@ -2773,7 +2777,8 @@ static __attribute__((noinline)) void draw_messages(Work *w)
 			ps(t, m->state == OUT_ACK ? "ACK" : m->state == OUT_LOST ? "NOACK" : m->state == OUT_REJ ? "REJ" : "TX1/4");
 		if (m->kind == MSG_SENT && m->state == OUT_WAIT)
 			t[2] = (char)('0' + m->tries);
-		put_cols(b, r == w->msg_sel, m->call, m->kind == MSG_SENT ? t : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
+		put_cols(b, r == w->msg_sel, m->call, m->kind == MSG_SENT ? t : m->unread ? "NEW" : m->kind == MSG_PHONE ? "PHONE" :
+			 two_calls(w) ? "RADIO" : "IN", a);
 		pr((int)r, b, msg_color(m));
 	}
 	if (!w->nmsg) {
