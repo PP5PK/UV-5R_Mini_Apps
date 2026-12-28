@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.36"
+#define APP_VERSION "2.37"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -217,7 +217,7 @@ enum { OUT_NONE, OUT_WAIT, OUT_ACK, OUT_REJ, OUT_LOST };
 #define TEXT_MAX  60u                    /* a message typed here; APRS takes 67 */
 #define BTEXT_MAX 43u                    /* the text with a position: the APRS limit */
 #define REPLIES   5u
-#define REPLY_MAX 18u                    /* fits a line after its number */
+#define REPLY_MAX 17u                    /* fits a line after the mark and its number */
 #define OUT_TRIES 4u
 
 typedef struct {
@@ -2041,10 +2041,10 @@ static void load_own(Work *w, const uint8_t *q, unsigned n)
 	}
 	for (i = 0; i < REPLIES && at < n; i++) {
 		k = q[at++];
-		if (!k || k > REPLY_MAX || at + k > n)
+		if (!k || k > 18u || at + k > n)   /* 18 until 2.36 */
 			return;
-		memcpy(w->reply[i], q + at, k);
-		w->reply[i][k] = 0;
+		memcpy(w->reply[i], q + at, k < REPLY_MAX ? k : REPLY_MAX);
+		w->reply[i][k < REPLY_MAX ? k : REPLY_MAX] = 0;
 		at += k;
 	}
 	if (at + 9u <= n) {
@@ -2220,32 +2220,6 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 	Print(r, t, c);
 }
 
-/* A line of a list. The marked one is a bar in a dark tone of its color with white text: on this screen a bright bar
- * spreads over the thin letters, and white letters gain from the same (2.35). The orange and the yellow stay vivid: dark
- * ones look like the green to someone who sees red and green alike (2.36). The bar goes one pixel past the letters
- * above and below, and to both edges of the screen. */
-static __attribute__((noinline)) void pr_item(int r, const char *t, uint16_t c, int marked)
-{
-	uint8_t y = (uint8_t)(16 + 11 * r);
-	uint16_t bg = COLOR_BG;
-
-	if (marked) {                              /* 7/16 of each part of the color; white is brighter: 5/16 */
-		unsigned red = c >> 11, green = c >> 5 & 63u, m = red > 27u && green > 53u ? 5u : 7u;
-
-		if (c == COLOR_NOTICE)
-			bg = RGB565(192, 152, 0);
-		else if (c == COLOR_WAIT)
-			bg = RGB565(208, 80, 0);
-		else if (c == COLOR_TX)
-			bg = RGB565(144, 0, 0);
-		else
-			bg = (uint16_t)((red * m / 16u) << 11 | (green * m / 16u) << 5 | (c & 31u) * m / 16u);
-		c = COLOR_TEXT;
-	}
-	ST7735S_FillRect(0, (uint8_t)(y - 1u), LCD_WIDTH, 9, bg);
-	UI_PrintPadded(t, 2, y, c, bg, 21);
-}
-
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
 
 /* The help (2.16): the keys, what the main screen shows, the counters, the transmit settings, and the rare counters. */
@@ -2399,11 +2373,11 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 		if (typing)
 			ps(o, "_");
 		else if (x < 256u)
-			ps(pi(ps(o, " ("), (int)((x + 1u) * 100u / 256u)), "%)");
+			ps(pi(ps(o, x < 255u ? " (" : "("), (int)((x + 1u) * 100u / 256u)), "%)");
 		break;
 	case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
 	case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
-	case SET_TONES:  ps(ps(o, "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
+	case SET_TONES:  ps(ps(o, x == 2u || x == 3u ? "TONES  " : "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
 	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
 	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
 	case SET_ADDR:   ps(ps(o, x < 3u ? "BT ADDR " : "BT      "), x < 3u ? ADDR_TAG[2u - x] : "RESTART"); break;
@@ -2451,18 +2425,19 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		for (r = SET_CALL; r < SET_ALL; r++) {
 			char line[22], *o = b;
 
+			*o++ = r == w->set_row ? '>' : ' ';
 			o = ps(pi(o, (int)(r - SET_CALL) + 1), " ");
 			if (r == SET_CALL)
 				ps(ps(o, "CALL   "), w->own_call[0] ? w->own_call : "NOT SET");
 			else if (r == SET_BTEXT && !w->bcn_len)
-				ps(o, "BEACON NO POSITION");
+				ps(o, "BEACON NO POS.");
 			else if (r == SET_BTEXT)
-				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON "), 12);
+				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON "), 11);
 			else
 				ps(o, w->reply[r - SET_REPLY]);
 			upstr(b);
 			line_put(line, b);
-			pr_item((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT, r == w->set_row);
+			pr((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
 		pr(7, "3-7: QUICK REPLIES", COLOR_FILTER);
 		pr(8, "MENU/1-7 TYPE  0 DEF", COLOR_DIM);
@@ -2471,8 +2446,9 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	}
 	if (!w->ed_on) {
 		for (r = 0; r < SET_ROWS; r++) {
-			set_line(b, r, set_get(w, r), 0);
-			pr_item((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT, r == w->set_row);
+			b[0] = r == w->set_row ? '>' : ' ';
+			set_line(b + 1, r, set_get(w, r), 0);
+			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
 		pr(9, "1-9 OPEN  A/B TEXTS", COLOR_DIM);
 		return;
@@ -2505,10 +2481,10 @@ static __attribute__((noinline)) void draw_test(Work *w, int anew)
 	for (i = 0; i < RX_TONES; i++) {
 		unsigned t = o[i], n = w->test_n[t], pc = n ? test_good(w, t) * 100u / n : 0u;
 
-		q = ps(ps(ps(b, TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
+		q = ps(ps(ps(ps(b, t == w->test_sel ? ">" : " "), TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
 		q = ps(pi(q, (int)pc), "% ");
 		pi(q, (int)n);
-		pr_item((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT, t == w->test_sel);
+		pr((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT);
 	}
 	v = test_verdict(w, o);
 	if (v == 2)
@@ -2592,19 +2568,20 @@ static char *sta_dist(const Work *w, const Station *st, char *o)
 	return o;
 }
 
-/* A line of a list: left, a middle that ends in column 15, a right that ends in column 20. */
-static void put_cols(char *b, const char *left, const char *mid, const char *right)
+/* A line of a list: the mark, left, a middle that ends in column 16, a right that ends in column 20. */
+static void put_cols(char *b, int marked, const char *left, const char *mid, const char *right)
 {
 	unsigned i, n;
 
-	for (i = 0; i < 20u; i++)
-		b[i] = i < 20u && *left ? *left++ : ' ';
+	b[0] = marked ? '>' : ' ';
+	for (i = 1; i < 20u; i++)
+		b[i] = *left ? *left++ : ' ';
 	b[20] = 0;
 	for (n = 0; mid[n]; n++)
 		;
-	if (n && n <= 15u && (n == 15u || b[15u - n] == ' '))
+	if (n && n < 16u && b[15u - n] == ' ')
 		for (i = 0; i < n; i++)
-			b[15u - n + i] = mid[i];
+			b[16u - n + i] = mid[i];
 	for (n = 0; right[n]; n++)
 		;
 	for (i = 0; i < n && n <= 4u; i++)
@@ -2634,8 +2611,8 @@ static __attribute__((noinline)) void draw_stations(Work *w)
 		if (d[0])
 			d[i] = 0;
 		put_age(a, st->ms);
-		put_cols(b, st->call, d[0] ? d + 1 : "", a);
-		pr_item((int)r, b, r == at ? COLOR_RX : COLOR_TEXT, r == at);
+		put_cols(b, r == at, st->call, d[0] ? d + 1 : "", a);
+		pr((int)r, b, r == at ? COLOR_RX : COLOR_TEXT);
 	}
 	if (w->nsta)
 		pr(8, "MENU OPEN   * DELETE", COLOR_DIM);
@@ -2693,8 +2670,8 @@ static __attribute__((noinline)) void draw_messages(Work *w)
 			ps(t, m->state == OUT_ACK ? "ACK" : m->state == OUT_LOST ? "NOACK" : m->state == OUT_REJ ? "REJ" : "TX1/4");
 		if (m->kind == MSG_SENT && m->state == OUT_WAIT)
 			t[2] = (char)('0' + m->tries);
-		put_cols(b, m->call, m->kind == MSG_SENT ? t : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
-		pr_item((int)r, b, msg_color(m), r == w->msg_sel);
+		put_cols(b, r == w->msg_sel, m->call, m->kind == MSG_SENT ? t : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
+		pr((int)r, b, msg_color(m));
 	}
 	if (!w->nmsg) {
 		pr(0, "NO MESSAGES YET", COLOR_TEXT);

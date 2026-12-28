@@ -64,7 +64,7 @@ A/B goes to the second page, the texts. MENU or the number opens one to type, 0 
 | --- | --- |
 | 1 CALL | your callsign, such as `PP5PK-7`. By default it is the one the phone app sends with |
 | 2 BEACON | the text with the position, up to 43 characters. By default the phone's |
-| 3 to 7 | the five quick replies, up to 18 characters each |
+| 3 to 7 | the five quick replies, up to 17 characters each |
 
 A callsign or a text typed here is used in what the radio sends by itself. What the phone sends is not changed. The beacon
 still needs a position, so the phone has to send one once.
