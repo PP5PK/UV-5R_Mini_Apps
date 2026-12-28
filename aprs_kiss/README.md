@@ -112,10 +112,10 @@ Key 6 lists the last eight messages, received and sent, with the other station's
 | --- | --- |
 | `RADIO` or `PHONE` | received for the radio's callsign or for the phone's. `IN` if both use the same |
 | blue, then white | not read yet, read |
-| `SENT`, yellow | being sent: up to four times, until the other station acknowledges it |
-| `SENT`, green | delivered, the acknowledgement came |
-| `SENT`, orange | no acknowledgement after the last try. It may have arrived all the same |
-| `SENT`, red | refused by the other station |
+| `TX1/4`, yellow | sent from here, the try it is at: up to four, until the other station acknowledges it |
+| `ACK`, green | delivered, the acknowledgement came |
+| `NOACK`, orange | no acknowledgement after the last try. It may have arrived all the same |
+| `REJ`, red | refused by the other station |
 
 MENU opens the marked one. There, MENU answers a received message (1 to 5 send a quick reply, 6 types one) or sends one again
 that was not delivered. `*` deletes. 0 writes a new one: first the callsign, then the text, up to 60 characters.

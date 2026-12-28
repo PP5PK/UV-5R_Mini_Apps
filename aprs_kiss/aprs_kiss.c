@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.35"
+#define APP_VERSION "2.36"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -2221,17 +2221,25 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 }
 
 /* A line of a list. The marked one is a bar in a dark tone of its color with white text: on this screen a bright bar
- * spreads over the thin letters, and white letters gain from the same (2.35). The bar goes one pixel past the letters
+ * spreads over the thin letters, and white letters gain from the same (2.35). The orange and the yellow stay vivid: dark
+ * ones look like the green to someone who sees red and green alike (2.36). The bar goes one pixel past the letters
  * above and below, and to both edges of the screen. */
 static __attribute__((noinline)) void pr_item(int r, const char *t, uint16_t c, int marked)
 {
 	uint8_t y = (uint8_t)(16 + 11 * r);
 	uint16_t bg = COLOR_BG;
 
-	if (marked) {                              /* 7/16 of each part of the color; white and yellow are brighter: 5/16 */
+	if (marked) {                              /* 7/16 of each part of the color; white is brighter: 5/16 */
 		unsigned red = c >> 11, green = c >> 5 & 63u, m = red > 27u && green > 53u ? 5u : 7u;
 
-		bg = (uint16_t)((red * m / 16u) << 11 | (green * m / 16u) << 5 | (c & 31u) * m / 16u);
+		if (c == COLOR_NOTICE)
+			bg = RGB565(192, 152, 0);
+		else if (c == COLOR_WAIT)
+			bg = RGB565(208, 80, 0);
+		else if (c == COLOR_TX)
+			bg = RGB565(144, 0, 0);
+		else
+			bg = (uint16_t)((red * m / 16u) << 11 | (green * m / 16u) << 5 | (c & 31u) * m / 16u);
 		c = COLOR_TEXT;
 	}
 	ST7735S_FillRect(0, (uint8_t)(y - 1u), LCD_WIDTH, 9, bg);
@@ -2268,9 +2276,9 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 	},
 	{
 		"6 MESSAGES. SENT:",
-		" YELLOW SENDING, 4X",
-		" GREEN DELIVERED",
-		" ORANGE NO ACK CAME",
+		" TX1/4 YELLOW: TRIES",
+		" ACK GREEN: ARRIVED",
+		" NOACK ORANGE",
 		"RECEIVED: BLUE NEW",
 		"4 STATIONS WITH A",
 		" POSITION OR A TEXT",
@@ -2673,7 +2681,7 @@ static uint16_t msg_color(const Msg *m)
  * fate: yellow under way, green acknowledged, orange no ack after the last try, red refused. Unread ones are blue. */
 static __attribute__((noinline)) void draw_messages(Work *w)
 {
-	char b[48], a[12];
+	char b[48], a[12], t[6];
 	unsigned r;
 
 	clr("MESSAGES", link_name(w));
@@ -2681,7 +2689,11 @@ static __attribute__((noinline)) void draw_messages(Work *w)
 		const Msg *m = &w->msgs[r];
 
 		put_age(a, m->ms);
-		put_cols(b, m->call, m->kind == MSG_SENT ? "SENT" : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
+		if (m->kind == MSG_SENT)           /* in words too: colors alone are not for everyone (2.36) */
+			ps(t, m->state == OUT_ACK ? "ACK" : m->state == OUT_LOST ? "NOACK" : m->state == OUT_REJ ? "REJ" : "TX1/4");
+		if (m->kind == MSG_SENT && m->state == OUT_WAIT)
+			t[2] = (char)('0' + m->tries);
+		put_cols(b, m->call, m->kind == MSG_SENT ? t : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
 		pr_item((int)r, b, msg_color(m), r == w->msg_sel);
 	}
 	if (!w->nmsg) {
@@ -3705,5 +3717,16 @@ static void leave(void)
 	free(w);
 }
 
+/* The system's help (the lamp key held) is a table: one key a line, two spaces, up to 11 characters. */
 USER_APP_RX("APRS KISS", enter, key, tick, leave,
-	"1 BCN  2 PRESETS\n3 TYPE FREQUENCY\nUP/DN PRESET OR 2.5K\n4 STATIONS\n6 MSGS+REPLY\n7 AUTO BEACON\n0 CLEAR  * SETUP\nA/B HELP  EXIT");
+	"1  SEND BEACON\n"
+	"2  NEXT PRESET\n"
+	"3  TYPE FREQ.\n"
+	"UP/DN  PRESET/2.5K\n"
+	"4  STATIONS\n"
+	"5  AUTO BEACON\n"
+	"6  MESSAGES\n"
+	"0  CLEAR COUNT\n"
+	"*  SETUP\n"
+	"A/B  MORE HELP\n"
+	"EXIT  LEAVE");
