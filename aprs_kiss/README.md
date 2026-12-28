@@ -52,14 +52,23 @@ MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on 
 | 5 TONES | 1 to 4: which tones to listen for. 5: RX TEST. See below |
 | 6 BEACON | off, 10, 15 or 30 minutes |
 | 7 UNITS | km, mi or nm |
-| 8 BT ADDR | public, static or private |
-| 9 BT RESTART | ends the connection and waits for the phone again |
+| 8 BT ADDR | public, static or private. 4: ends the connection and waits for the phone again |
+| 9 MUTE | on: no sound on the APRS frequency, see below |
 
 APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200
 is between the two. TONES picks one. The choices with a + use the filter that the chip's modem has for the other pair;
 this has nothing to do with the channel being wide or narrow. 1200/1800 is the default. TONES changes receive only:
 transmit is always 1200/2200. Which one decodes more has not been measured yet. The speed is a separate thing and is
 always 1200 bits/s; 9600 is not supported. The HEARD line counts each choice of FILTER and TONES on its own.
+
+### MUTE and the other VFO
+
+With MUTE on, the speaker is silent while the radio is on the APRS frequency, also with the app in the background. Another
+frequency sounds as usual. Packets are still decoded, and key beeps may go silent too.
+
+The radio has one receiver, so it never hears two frequencies at once. Dual watch waits while the app is on the screen. In
+the background it runs, and packets are lost while the radio listens to the other side: turn it off for the best
+reception.
 
 ### RX TEST
 
@@ -72,7 +81,7 @@ goes to the phone.
 - 0 stops the test and puts the tones back as they were. The results are cleared when a new test starts or the app closes.
 
 It names a best one after each has heard 100 transmissions, and only when the difference is larger than chance would explain.
-Stay on one frequency while it runs. In the background, nothing is counted while the radio is on another one.
+Stay on one frequency while it runs, with dual watch off. In the background, nothing is counted while the radio is on another one.
 
 ## Known limits
 

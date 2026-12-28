@@ -16,7 +16,8 @@
  * 3 types a frequency: eight digits (14557000 = 145.57000 MHz), * deletes, MENU ends early, EXIT cancels (2.12).
  * UP / DOWN step through the presets, or by 2.5 kHz when the frequency was typed (2.13).
  * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
- * In the setup only (2.28): the receive tones, BT RESTART (drops the link and advertises again) and BT ADDR, the BLE
+ * In the setup only (2.28): the receive tones, MUTE (2.30) and BT ADDR, which has a restart (drops the link and advertises
+ * again) and the BLE
  * advertising address (gBtRaw.addr, OpenUV 1.0.26+): PUBLIC (2, default), STATIC (1, static random), PRIVATE (0, rotating).
  * RX TEST in the setup compares the receive tones by itself (2.29).
  * 0 clears the counters.
@@ -115,7 +116,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.29"
+#define APP_VERSION "2.30"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -304,6 +305,7 @@ typedef struct {
 	uint8_t  own2b;                    /* it is changed now */
 	uint8_t  rxset;                    /* the filter: 0 A to 3 D */
 	uint8_t  rxtone;                   /* the chip's tones, a TONE_TAG number (2.28) */
+	uint8_t  mute, muted;              /* no sound on the APRS frequency (2.30); REG_48 is ours now */
 	uint8_t  test_on, test_back;       /* RX TEST runs (2.29); the tones to go back to */
 	uint8_t  test_sel;                 /* the line marked on its screen */
 	uint16_t test_n[RX_TONES];         /* transmissions heard and packets decoded with each */
@@ -1530,6 +1532,32 @@ static __attribute__((noinline)) int send_afsk(const uint8_t *frame, unsigned le
 }
 
 /* Transmit one AX.25 frame (FCS already appended) through the radio's own TX checks. */
+/* MUTE (2.30): the chip's audio gain (REG_48 bits 9-4) at 0, as volume 0 has it, while the radio is on the APRS frequency.
+ * The modem is before it. The firmware writes the register anew when it tunes, so another VFO is never muted; the value
+ * put back is its BK4819_SetVolume(). Not in a transmission: the register takes part in the tones on NRFB. */
+static void mute_set(Work *w, int on)
+{
+	uint16_t now;
+
+	if (!on && !w->muted)
+		return;
+	now = BK4819_ReadRegister(0x48u);
+	if (on) {
+		if (now & 0x03F0u)
+			BK4819_WriteRegister(0x48u, (uint16_t)(now & ~0x03F0u));
+	} else if (!(now & 0x03F0u)) {
+		unsigned v = gVfo.volume, g = v > 15u ? 63u : v * 4u + (v ? 3u : 0u);
+
+		BK4819_WriteRegister(0x48u, (uint16_t)((0xB00Fu | g << 4) & 0xB3FFu));
+	}
+	w->muted = (uint8_t)(on != 0);
+}
+
+static void mute_tick(Work *w)
+{
+	mute_set(w, w->mute && RADIO_State() != RADIO_TX && !(w->behind && gVfo.freq != w->home_freq));
+}
+
 static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_msg)
 {
 	const char *why;
@@ -1555,6 +1583,7 @@ static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_ms
 	tone = gVfo.tx_tone;
 	pid = gVfo.ptt_id;
 	rx_stop(w);
+	mute_set(w, 0);
 	gVfo.tx_tone = 0;
 	gVfo.ptt_id = 0;
 	ok = RADIO_StartTx();
@@ -1635,6 +1664,7 @@ static void try_tx(Work *w)
 static void work(Work *w)
 {
 	pump_in(w);
+	mute_tick(w);
 	poll_rx(w);
 	test_tick(w);
 	try_tx(w);
@@ -1644,6 +1674,8 @@ static void work(Work *w)
 	if (flush_pend(w))
 		pump_out(w);
 }
+
+static void mute_set(Work *w, int on);
 
 static void disarm(Work *w)
 {
@@ -1662,6 +1694,7 @@ static void disarm(Work *w)
 	}
 	BT_Raw(false);
 	w->bt_ok = 0;
+	mute_set(w, 0);
 	rx_stop(w);
 	FSKRX_SetSync(0, 0);                       /* the firmware's own sync words, for the next app */
 }
@@ -1783,8 +1816,10 @@ static void load_mode(Work *w)
 		if (w->own_lat >= -90 * 6000 && w->own_lat <= 90 * 6000 && w->own_lon >= -180 * 6000 && w->own_lon <= 180 * 6000)
 			w->own_known = 1;
 	}
-	if (n >= 11u && m[10] < 3u)
-		w->units = m[10];
+	if (n >= 11u && !(m[10] & 0xECu) && (m[10] & 3u) < 3u) {
+		w->units = m[10] & 3u;
+		w->mute = m[10] >> 4;              /* 2.30 */
+	}
 	if (n >= 13u) {
 		if (m[11] < 4u)
 			w->bcn_mode = m[11];
@@ -1821,7 +1856,7 @@ static int save_mode(Work *w)
 	m[1] = w->own_known;
 	put32(m + 2, w->own_lat);
 	put32(m + 6, w->own_lon);
-	m[10] = w->units;
+	m[10] = (uint8_t)(w->units | w->mute << 4);
 	m[11] = w->bcn_mode;
 	m[12] = w->bcn_len;
 	if (w->bcn_len)
@@ -2008,7 +2043,7 @@ static __attribute__((noinline)) void draw_help(Work *w)
  * 2.27: numbered rows. UP / DOWN and MENU, or the row's number, open one; its value is then stepped or typed and only
  * MENU puts it in. EXIT drops the change, and leaves from the list.
  * 2.28: an open row has a screen of its own that says what it does. The options that end the connection are only here. */
-enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_TONES, SET_BEACON, SET_UNITS, SET_ADDR, SET_RESTART, SET_ROWS };
+enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_TONES, SET_BEACON, SET_UNITS, SET_ADDR, SET_MUTE, SET_ROWS };
 
 static unsigned set_get(const Work *w, unsigned row)
 {
@@ -2021,6 +2056,7 @@ static unsigned set_get(const Work *w, unsigned row)
 	case SET_BEACON: return w->bcn_mode & 3u;
 	case SET_UNITS:  return w->units % 3u;
 	case SET_ADDR:   return 2u - w->addrmode % 3u;   /* PUBLIC first */
+	case SET_MUTE:   return w->mute;
 	default:         return 0;
 	}
 }
@@ -2028,7 +2064,7 @@ static unsigned set_get(const Work *w, unsigned row)
 /* How many options a row has, 0: it is a number. */
 static unsigned set_count(unsigned row)
 {
-	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 3, 1 };   /* one more of TONES: RX TEST */
+	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 4, 2 };   /* one more of TONES: RX TEST, of ADDR: restart */
 
 	return N[row];
 }
@@ -2052,8 +2088,8 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 	case SET_TONES:  ps(ps(o, "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
 	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
 	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
-	case SET_ADDR:   ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
-	default:         ps(o, "BT RESTART"); break;
+	case SET_ADDR:   ps(ps(o, x < 3u ? "BT ADDR " : "BT      "), x < 3u ? ADDR_TAG[2u - x] : "RESTART"); break;
+	default:         ps(ps(o, "MUTE    "), x ? "ON" : "OFF"); break;
 	}
 }
 
@@ -2068,7 +2104,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
 		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
 		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC FOR", "APRSDROID. A CHANGE", "ENDS THE CONNECTION." },
-		{ "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN.", "" },
+		{ "NO SOUND ON THE APRS", "FREQUENCY. THE OTHER", "VFO SOUNDS AS USUAL.", "PACKETS STILL COME IN" },
 	};
 	static const char FILT[RX_SETS][2][22] = {
 		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
@@ -2076,6 +2112,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		{ "WITHOUT ANY AUDIO", "FILTER." },
 		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
 	};
+	static const char AGAIN[4][22] = { "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN.", "" };
 	static const char TEST[4][22] = { "THE FOUR TAKE TURNS,", "A MINUTE EACH, AND", "ARE COMPARED. TAKES", "AN HOUR OR MORE." };
 	static const char HOW[SET_ROWS][22] = {
 		"UP/DN OR 100-1000",
@@ -2085,8 +2122,8 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		"UP/DN OR 1-4  5=TEST",
 		"1=OFF 2=10 3=15 4=30",
 		"1=KM 2=MI 3=NM",
-		"1=PUB 2=STAT 3=PRIV",
-		"",
+		"1PUB 2STA 3PRI 4REST",
+		"1=OFF 2=ON",
 	};
 	unsigned r;
 	char b[48];
@@ -2104,7 +2141,8 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
 	pr(0, b, COLOR_NOTICE);
 	for (r = 0; r < 4u; r++)
-		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
+		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row == SET_ADDR && w->ed_val == 3u ? AGAIN[r] :
+		   w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
 	if (w->ed_bad)
 		pr(6, "OUT OF RANGE", COLOR_TX);
 	else if (w->set_row == SET_BEACON && !w->bcn_len)
@@ -2268,9 +2306,17 @@ static void draw(Work *w, int force)
 	if (w->bcn_mode)
 		ps(ps(o, " BCN"), BCN_TAG[w->bcn_mode & 3u]);
 	line_put(lines[1], b);
-	o = ps(ps(b, "FILTER "), SET_TAG[w->rxset]);
+	o = ps(b, "FILTER ");
+	if (w->test_on && w->mute) {               /* no room for its whole name */
+		*o++ = SET_TAG[w->rxset][0];
+		*o = 0;
+	} else {
+		o = ps(o, SET_TAG[w->rxset]);
+	}
 	if (w->test_on)
-		ps(o, " TEST");
+		o = ps(o, " TEST");
+	if (w->mute)
+		ps(o, " MUTE");
 	line_put(lines[2], b);
 	o = pi(ps(b, "TXD"), w->kiss.txdelay_ms);
 	o = kv(o, 'P', w->kiss.persist);
@@ -2609,7 +2655,7 @@ static int set_put(Work *w, unsigned row, unsigned v)
 	default:
 		if (v >= set_count(row))
 			return 0;
-		if (row == SET_RESTART) {
+		if (row == SET_ADDR && v == 3u) {
 			drop_link(w);
 			if (arm(w))
 				say(w, "WAITING FOR PHONE", 0);
@@ -2632,8 +2678,12 @@ static int set_put(Work *w, unsigned row, unsigned v)
 			choose_beacon(w, v);
 		else if (row == SET_UNITS)
 			choose_units(w, v);
-		else
+		else if (row == SET_ADDR)
 			(void)choose_addr(w, 2u - v);
+		else {
+			w->mute = (uint8_t)v;
+			w->own_dirty = 1;
+		}
 		return 1;
 	}
 	set_apply(w);
@@ -2682,7 +2732,7 @@ static int set_key(Work *w, KEY_Code_t k)
 			w->set_row = (uint8_t)((w->set_row + (up ? SET_ROWS - 1u : 1u)) % SET_ROWS);
 		else if (k == KEY_MENU)
 			set_open(w, w->set_row);
-		else if (dig == 0 && w->set_row != SET_RESTART)
+		else if (dig == 0)
 			(void)set_put(w, w->set_row, DEF[w->set_row]);
 		else if (dig > 0 && dig <= (int)SET_ROWS)
 			set_open(w, (unsigned)dig - 1u);

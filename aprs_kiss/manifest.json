@@ -1,11 +1,11 @@
 {
   "name": "APRS KISS",
   "title": "APRS KISS",
-  "version": "2.29",
+  "version": "2.30",
   "author": "@runestone74",
   "category": "Bluetooth",
   "description": "APRS KISS TNC over Bluetooth LE for APRSdroid, aprs.fi and other KISS apps, by @runestone74. This version by PP5PK sends real AFSK tones on NRFB radios, decodes 1200/2200 Hz packets with its own decoder, takes a typed frequency, and has a setup menu, help pages and a choice of receive filters. EXIT keeps it running only with a phone connected, the auto beacon on or the receive test running.",
-  "news": "RX TEST compares four choices of receive tones by itself, also in the background",
+  "news": "MUTE: no sound on the APRS frequency, the other VFO sounds as usual",
   "system": "1.0.26",
   "sources": [
     "aprs_kiss.c",
