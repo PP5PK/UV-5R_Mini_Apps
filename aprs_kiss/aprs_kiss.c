@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.33"
+#define APP_VERSION "2.34"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -2220,10 +2220,17 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 	Print(r, t, c);
 }
 
-/* The marked line of a list: a bar in its color (2.33). */
-static __attribute__((noinline)) void pr_bar(int r, const char *t, uint16_t c)
+#define COLOR_MARK RGB565(0, 0, 180)         /* blue: the text on the bar of a marked line */
+
+/* A line of a list. The marked one is a bar in its color with blue text; the bar goes one pixel past the letters above
+ * and below, and to both edges of the screen (2.34). */
+static __attribute__((noinline)) void pr_item(int r, const char *t, uint16_t c, int marked)
 {
-	UI_PrintPadded(t, 2, (uint8_t)(16 + 11 * r), COLOR_BG, c, 21);
+	uint8_t y = (uint8_t)(16 + 11 * r);
+	uint16_t bg = marked ? c : COLOR_BG;
+
+	ST7735S_FillRect(0, (uint8_t)(y - 1u), LCD_WIDTH, 9, bg);
+	UI_PrintPadded(t, 2, y, marked ? COLOR_MARK : c, bg, 21);
 }
 
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
@@ -2442,7 +2449,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 				ps(o, w->reply[r - SET_REPLY]);
 			upstr(b);
 			line_put(line, b);
-			(r == w->set_row ? pr_bar : pr)((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+			pr_item((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT, r == w->set_row);
 		}
 		pr(7, "3-7: QUICK REPLIES", COLOR_FILTER);
 		pr(8, "MENU/1-7 TYPE  0 DEF", COLOR_DIM);
@@ -2452,7 +2459,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	if (!w->ed_on) {
 		for (r = 0; r < SET_ROWS; r++) {
 			set_line(b, r, set_get(w, r), 0);
-			(r == w->set_row ? pr_bar : pr)((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+			pr_item((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT, r == w->set_row);
 		}
 		pr(9, "1-9 OPEN  A/B TEXTS", COLOR_DIM);
 		return;
@@ -2488,7 +2495,7 @@ static __attribute__((noinline)) void draw_test(Work *w, int anew)
 		q = ps(ps(ps(b, TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
 		q = ps(pi(q, (int)pc), "% ");
 		pi(q, (int)n);
-		(t == w->test_sel ? pr_bar : pr)((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT);
+		pr_item((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT, t == w->test_sel);
 	}
 	v = test_verdict(w, o);
 	if (v == 2)
@@ -2615,7 +2622,7 @@ static __attribute__((noinline)) void draw_stations(Work *w)
 			d[i] = 0;
 		put_age(a, st->ms);
 		put_cols(b, st->call, d[0] ? d + 1 : "", a);
-		(r == at ? pr_bar : pr)((int)r, b, r == at ? COLOR_RX : COLOR_TEXT);
+		pr_item((int)r, b, r == at ? COLOR_RX : COLOR_TEXT, r == at);
 	}
 	if (w->nsta)
 		pr(8, "MENU OPEN   * DELETE", COLOR_DIM);
@@ -2670,7 +2677,7 @@ static __attribute__((noinline)) void draw_messages(Work *w)
 
 		put_age(a, m->ms);
 		put_cols(b, m->call, m->kind == MSG_SENT ? "SENT" : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
-		(r == w->msg_sel ? pr_bar : pr)((int)r, b, msg_color(m));
+		pr_item((int)r, b, msg_color(m), r == w->msg_sel);
 	}
 	if (!w->nmsg) {
 		pr(0, "NO MESSAGES YET", COLOR_TEXT);
