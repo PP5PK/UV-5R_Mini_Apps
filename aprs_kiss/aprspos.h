@@ -44,8 +44,9 @@ unsigned aprspos_dist_bearing(int32_t lat1, int32_t lon1, int32_t lat2, int32_t 
 unsigned aprspos_line(const uint8_t *frame, unsigned len, int own_known, int32_t own_lat, int32_t own_lon,
 		      int units, char *out);
 
-/* Parse an APRS message frame (":ADDRESSEE:text{msgno").
+/* Parse an APRS message frame (":ADDRESSEE:text{msgno"), direct or in an IGate's third-party packet.
  * Returns 1 for a user message, 2 for an ack/rej frame, 0 if not a valid message.
+ * For an ack or rej, text is "A" or "R" and msgno the number it is for (2.31).
  * from and to hold at least 10 bytes; msgno holds at least 6 bytes (empty if none). */
 int aprspos_msg_parse(const uint8_t *frame, unsigned len, char *from, char *to,
 		      char *text, unsigned text_cap, char *msgno, unsigned msgno_cap);
@@ -62,5 +63,13 @@ unsigned aprspos_build_ack_info(const char *to, const char *msgno, uint8_t *out,
 /* Build an AX.25 UI frame with FCS (for host tests; the radio app uses firmware AX25_BuildUi). */
 unsigned aprspos_build_ui(uint8_t *out, unsigned max, const char *dst, const char *src, const char *path,
 			  const uint8_t *info, unsigned info_len);
+
+/* The text of a position, status or object report. */
+unsigned aprspos_comment(const uint8_t *f, unsigned len, char *out, unsigned cap);
+/* Another text in a position frame without FCS: the new length, 0 if it cannot be done. */
+unsigned aprspos_set_comment(uint8_t *f, unsigned len, unsigned max, const char *text);
+/* 1: a callsign to send with. */
+int aprspos_call_ok(const char *call);
+int aprspos_set_source(uint8_t *f, unsigned len, const char *call);
 
 #endif

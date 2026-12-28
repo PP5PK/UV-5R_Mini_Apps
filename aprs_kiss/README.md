@@ -14,7 +14,10 @@ It is a changed version of [APRS KISS 2.0](https://github.com/MegaTheLEGEND/UV-5
 - RX TEST compares the receive tones by itself, also in the background.
 - EXIT closes the app unless a phone is connected, the auto beacon is on or RX TEST is running. In the background it sends
   only on the frequency it was left on.
-- Six help pages on the radio.
+- Messages can be written on the keypad, and are repeated until they are acknowledged. Those from an IGate are shown too.
+- The callsign, the text of the beacon and the quick replies can be changed on the radio.
+- The text that a station sends with its position can be read.
+- Eight help pages on the radio.
 
 ## Set up APRSdroid
 
@@ -31,9 +34,9 @@ On the radio, set MODULATION to FM and BAT SAVE to OFF when the app runs in the 
 | 2 | Next APRS preset |
 | 3 | Type a frequency, eight digits: `14557000` is 145.570 MHz |
 | UP / DOWN | Presets, or 2.5 kHz steps after a typed frequency |
-| 4 | Stations heard |
-| 6 | Messages and quick replies |
-| 7 | Auto beacon |
+| 4 | Stations heard, MENU shows the text of one |
+| 5 | Auto beacon |
+| 6 | Messages: read, answer, write |
 | `*` | Setup, with everything else |
 | 0 | Clear the counters |
 | A/B | Help. The keys listed on its first page work from there too |
@@ -54,6 +57,17 @@ MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on 
 | 7 UNITS | km, mi or nm |
 | 8 BT ADDR | public, static or private. 4: ends the connection and waits for the phone again |
 | 9 MUTE | on: no sound on the APRS frequency, see below |
+
+A/B goes to the second page, the texts. MENU or the number opens one to type, 0 puts it back.
+
+| Row | Text |
+| --- | --- |
+| 1 CALL | your callsign, such as `PP5PK-7`. By default it is the one the phone app sends with |
+| 2 BEACON | the text with the position, up to 43 characters. By default the phone's |
+| 3 to 7 | the five quick replies, up to 18 characters each |
+
+A callsign or a text typed here is used in what the radio sends by itself. What the phone sends is not changed. The beacon
+still needs a position, so the phone has to send one once.
 
 APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200
 is between the two. TONES picks one. The choices with a + use the filter that the chip's modem has for the other pair;
@@ -82,6 +96,25 @@ goes to the phone.
 
 It names a best one after each has heard 100 transmissions, and only when the difference is larger than chance would explain.
 Stay on one frequency while it runs, with dual watch off. In the background, nothing is counted while the radio is on another one.
+
+## Messages
+
+Key 6 shows the last four messages for your callsign, also those that an IGate brings from the internet. A message for the
+call without SSID counts too. With none yet, the screen shows your callsign, how many messages for others were heard, and to
+whom the last one was.
+
+- MENU answers the message on the screen: 1 to 5 send a quick reply, 6 types one.
+- 0 writes a new one: first the callsign, then the text, up to 60 characters. In the stations list, 0 writes to the marked
+  one.
+- A message is sent up to four times, until the other station acknowledges it. The screen shows `SENT 1/4`, `ACK FROM` or
+  `NO ACK`. Only the last message sent is followed, and it is given up when the app closes.
+- The radio acknowledges what it receives when no phone is connected, or when the phone uses another callsign.
+
+### Typing
+
+As on an old phone: 2 is A B C, 3 is D E F, and the same key again gives the next letter. 0 is a space, 1 has the signs, `#`
+changes between letters and numbers, `*` erases, and UP / DOWN step the last character through all signs. MENU takes the
+text, EXIT drops it. Text is in capitals and without accents.
 
 ## Known limits
 

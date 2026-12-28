@@ -397,6 +397,51 @@ unsigned aprspos_line(const uint8_t *f, unsigned len, int own_known, int32_t own
 	return n;
 }
 
+/* Text as the radio can show it: UTF-8 letters with an accent become the plain letter, the rest that is not ASCII goes (2.31). */
+static unsigned readable(const uint8_t *p, unsigned n, char *out, unsigned cap)
+{
+	/* U+00C0 to U+00DF; U+00E0 to U+00FF are the same letters, small */
+	static const char L1[33] = "AAAAAA CEEEEIIII NOOOOO OUUUUY  ";
+	unsigned i, k = 0;
+
+	for (i = 0; i < n && k + 1u < cap; i++) {
+		uint8_t c = p[i];
+
+		if (c == 0xC3u && i + 1u < n && (p[i + 1u] & 0xC0u) == 0x80u) {
+			c = (uint8_t)L1[p[++i] & 0x1Fu];
+			if (c == ' ')
+				continue;
+		}
+		if (c >= 0x20u && c < 0x7Fu)
+			out[k++] = (char)c;
+	}
+	if (cap)
+		out[k] = 0;
+	return k;
+}
+
+/* A packet an IGate brings from the internet is inside its own: "}SOURCE>DEST,PATH:data" (third-party, 2.31). Puts the real
+ * source in from and moves *info / *n to the data. 0: not a well-formed one. */
+static int third_party(const uint8_t **info, unsigned *n, char *from)
+{
+	const uint8_t *p = *info;
+	unsigned k = 0, i;
+
+	for (i = 1u; i < *n && p[i] != '>'; i++) {
+		if (k >= 9u || p[i] <= 0x20u || p[i] >= 0x7Fu || p[i] == ':')
+			return 0;
+		from[k++] = upcase((char)p[i]);
+	}
+	from[k] = 0;
+	while (i < *n && p[i] != ':')
+		i++;
+	if (!k || i >= *n)
+		return 0;
+	*info = p + i + 1u;
+	*n -= i + 1u;
+	return 1;
+}
+
 int aprspos_msg_parse(const uint8_t *f, unsigned len, char *from, char *to,
 		      char *text, unsigned text_cap, char *msgno, unsigned msgno_cap)
 {
@@ -412,6 +457,8 @@ int aprspos_msg_parse(const uint8_t *f, unsigned len, char *from, char *to,
 		return 0;
 	info = f + at;
 	n = len - at;
+	if (info[0] == '}' && !third_party(&info, &n, from))
+		return 0;
 	if (n < 12u || info[0] != ':' || info[10] != ':')
 		return 0;
 	/* Addressee: 9 characters, trailing spaces trimmed. */
@@ -428,11 +475,23 @@ int aprspos_msg_parse(const uint8_t *f, unsigned len, char *from, char *to,
 	while (tlen > 0u && (body[tlen - 1u] == '\r' || body[tlen - 1u] == '\n'))
 		tlen--;
 	/* Check for ack / rej before looking for {msgno. */
-	if (tlen >= 4u) {
+	for (i = 0; i < tlen && body[i] != ' '; i++)
+		;
+	if (tlen >= 4u && tlen <= 11u && i == tlen) {      /* one short word: a text may start with these letters too */
 		char c0 = upcase((char)body[0]), c1 = upcase((char)body[1]), c2 = upcase((char)body[2]);
 
-		if ((c0 == 'A' && c1 == 'C' && c2 == 'K') || (c0 == 'R' && c1 == 'E' && c2 == 'J'))
+		if ((c0 == 'A' && c1 == 'C' && c2 == 'K') || (c0 == 'R' && c1 == 'E' && c2 == 'J')) {
+			/* its number, up to a reply-ack's '}' */
+			for (k = 0; 3u + k < tlen && body[3u + k] != '}' && k + 1u < msgno_cap; k++)
+				msgno[k] = (char)body[3u + k];
+			if (msgno_cap)
+				msgno[k] = 0;
+			if (text_cap > 1u) {
+				text[0] = c0;
+				text[1] = 0;
+			}
 			return 2;
+		}
 	}
 	/* Optional trailing {msgno (1..5 characters). */
 	for (i = tlen; i > 0u; i--) {
@@ -449,14 +508,7 @@ int aprspos_msg_parse(const uint8_t *f, unsigned len, char *from, char *to,
 			break;
 		}
 	}
-	for (i = 0, k = 0; i < tlen && k + 1u < text_cap; i++) {
-		uint8_t c = body[i];
-
-		if (c >= 0x20u && c < 0x7Fu)
-			text[k++] = (char)c;
-	}
-	if (text_cap)
-		text[k] = 0;
+	(void)readable(body, tlen, text, text_cap);
 	return 1;
 }
 
@@ -584,4 +636,106 @@ unsigned aprspos_build_ui(uint8_t *out, unsigned max, const char *dst, const cha
 	out[n++] = (uint8_t)fcs;
 	out[n++] = (uint8_t)(fcs >> 8);
 	return n;
+}
+
+/* Where the free text of a position or status report starts in the frame, 0 if it has none. */
+static unsigned comment_at(const uint8_t *f, unsigned len)
+{
+	unsigned at = info_at(f, len), p;
+
+	if (!at)
+		return 0;
+	p = at + 1u;
+	switch (f[at]) {
+	case '>':
+		return p;
+	case 0x60: case '\'': case 0x1C: case 0x1D:
+		p = at + 9u;
+		return p <= len ? p : 0;
+	case ';':
+		p += 9u + 1u + 7u;
+		break;
+	case '/': case '@':
+		p += 7u;
+		break;
+	case '!': case '=':
+		break;
+	default:
+		return 0;
+	}
+	if (p >= len)
+		return 0;
+	p += digit(f[p]) || f[p] == ' ' ? 19u : 13u;
+	return p <= len ? p : 0;
+}
+
+/* The text that goes with a position, status or object report (2.31), without course, speed, altitude and telemetry. */
+unsigned aprspos_comment(const uint8_t *f, unsigned len, char *out, unsigned cap)
+{
+	unsigned at = info_at(f, len), p = comment_at(f, len), i;
+
+	if (cap)
+		out[0] = 0;
+	if (!p)
+		return 0;
+	if (f[at] == 0x60u || f[at] == '\'' || f[at] == 0x1Cu || f[at] == 0x1Du) {
+		if (p < len && (f[p] == ' ' || f[p] == '>' || f[p] == ']' || f[p] == '`' || f[p] == '\''))
+			p++;                       /* the kind of radio */
+		if (p + 4u <= len && f[p + 3u] == '}')
+			p += 4u;                   /* altitude */
+	} else if (f[at] != '>') {
+		if (p + 7u <= len && f[p + 3u] == '/' && digits(f + p, 3) >= 0 && digits(f + p + 4u, 3) >= 0)
+			p += 7u;
+		if (p < len && f[p] == '/' && p + 9u <= len && f[p + 1u] == 'A' && f[p + 2u] == '=')
+			p += 9u;
+	}
+	while (p < len && (f[p] == ' ' || f[p] == '/'))
+		p++;
+	for (i = p; i < len && f[i] != '|' && f[i] != '\r' && f[i] != '\n'; i++)
+		;
+	return readable(f + p, i - p, out, cap);
+}
+
+/* Another text in a position frame (no FCS). Returns the new length, 0 if it cannot be done. */
+unsigned aprspos_set_comment(uint8_t *f, unsigned len, unsigned max, const char *text)
+{
+	unsigned at = info_at(f, len), p = comment_at(f, len);
+
+	if (!p || f[at] == '>' || f[at] == ';')
+		return 0;
+	if (text[0] && f[at] != '!' && f[at] != '=' && f[at] != '/' && f[at] != '@' && p < max)
+		f[p++] = ' ';                      /* Mic-E: the first character would be the kind of radio */
+	while (*text && p < max)
+		f[p++] = (uint8_t)*text++;
+	return p;
+}
+
+/* A callsign to send with: letters and digits, both, up to 6, and an SSID of 1 to 15 or none. */
+int aprspos_call_ok(const char *s)
+{
+	unsigned n = 0, let = 0, dig = 0, ssid = 0, k = 0;
+
+	for (; *s && *s != '-'; s++, n++) {
+		if (digit((uint8_t)*s))
+			dig = 1;
+		else if (*s >= 'A' && *s <= 'Z')
+			let = 1;
+		else
+			return 0;
+	}
+	if (n < 3u || n > 6u || !let || !dig)
+		return 0;
+	if (!*s)
+		return 1;
+	for (s++; digit((uint8_t)*s) && k < 3u; s++, k++)
+		ssid = ssid * 10u + (unsigned)(*s - '0');
+	return !*s && k && k < 3u && ssid <= 15u;
+}
+
+/* Another source callsign in a frame. */
+int aprspos_set_source(uint8_t *f, unsigned len, const char *call)
+{
+	if (len < 16u || !aprspos_call_ok(call))
+		return 0;
+	return put_ax25_addr(f + 7, call, f[13] & 1u, f[13] & 0x80u);
 }
