@@ -4,7 +4,8 @@ Apps written or changed by PP5PK for the Baofeng UV-5R Mini running the [Open UV
 
 | App | What it is | Folder |
 | --- | --- | --- |
-| APRS KISS | Bluetooth KISS TNC for APRSdroid and other APRS apps | [aprs_kiss](aprs_kiss) |
+| APRS | Stations, beacons and messages on the radio, with or without a phone. Also a Bluetooth KISS TNC | [aprs](aprs) |
+| APRS KISS | Bluetooth KISS TNC for APRSdroid and other APRS apps. It goes on as APRS; 2.40 is the last version | [aprs_kiss](aprs_kiss) |
 
 ## Install
 
@@ -19,6 +20,6 @@ The browser remembers the choice. New versions show up on the same card as an up
 The [LICENSE](LICENSE) in the root covers only what was written from scratch for this repository. An app based on someone
 else's work keeps its own license, in its folder:
 
-- **APRS KISS** is based on the app by [@runestone74](https://github.com/runestone74) from
+- **APRS** and **APRS KISS** are based on APRS KISS by [@runestone74](https://github.com/runestone74) from
   [UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps): MIT with the Commons Clause and a credit condition.
-  You may use, change and share it, but not sell it. See its [LICENSE.md](aprs_kiss/LICENSE.md).
+  You may use, change and share them, but not sell them. See [LICENSE.md](aprs/LICENSE.md) in each folder.
