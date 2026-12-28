@@ -68,7 +68,7 @@ A/B goes to the second page, and back.
 | 3 QUICK REPLIES | a list of the five, up to 17 characters each |
 | 4 BT RESTART | ends the connection and waits for the phone again, after MENU |
 
-0 on QUICK REPLIES puts all five back, inside its list only the marked one.
+0 on QUICK REPLIES puts all five back, after a question; inside its list only the marked one.
 
 A callsign or a text typed here is used in what the radio sends by itself. What the phone sends is not changed. The beacon
 still needs a position, so the phone has to send one once.

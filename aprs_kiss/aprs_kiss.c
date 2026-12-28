@@ -119,7 +119,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.39"
+#define APP_VERSION "2.40"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -2361,105 +2361,124 @@ static unsigned set_count(unsigned row)
 	return N[row];
 }
 
-/* One row: its number, its name and the value x. typing: digits are being typed. */
-static void set_line(char *b, unsigned row, unsigned x, int typing)
-{
-	char *o = ps(pi(b, (int)row + 1), " ");
+static const char SET_NAME[SET_ROWS][8] = { "TXD", "P", "SLOT", "FILTER", "TONES", "BEACON", "UNITS", "BT ADDR", "MUTE" };
 
+/* The value or the option x of a row, as the list and the row's own screen show it. */
+static char *set_value(char *o, unsigned row, unsigned x)
+{
 	switch (row) {
-	case SET_TXD:    o = pi(ps(o, "TXD     "), (int)x); ps(o, typing ? "_" : " MS"); break;
+	case SET_TXD:
+	case SET_SLOT:   return ps(pi(o, (int)x), " MS");
 	case SET_P:
-		o = pi(ps(o, "P       "), (int)x);
-		if (typing)
-			ps(o, "_");
-		else if (x < 256u)
-			ps(pi(ps(o, x < 255u ? " (" : "("), (int)((x + 1u) * 100u / 256u)), "%)");
-		break;
-	case SET_SLOT:   o = pi(ps(o, "SLOT    "), (int)x); ps(o, typing ? "_" : " MS"); break;
-	case SET_FILTER: ps(ps(o, "FILTER  "), SET_TAG[x % RX_SETS]); break;
-	case SET_TONES:  ps(ps(o, x == 2u || x == 3u ? "TONES  " : "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
-	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
-	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
-	case SET_ADDR:   ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
-	default:         ps(ps(o, "MUTE    "), x ? "ON" : "OFF"); break;
+		o = pi(o, (int)x);
+		return x < 256u ? ps(pi(ps(o, x < 255u ? " (" : "("), (int)((x + 1u) * 100u / 256u)), "%)") : o;
+	case SET_FILTER: return ps(o, SET_TAG[x % RX_SETS]);
+	case SET_TONES:  return ps(o, x < RX_TONES ? TONE_TAG[x] : "RX TEST");
+	case SET_BEACON: return ps(o, BCN_TAG[x & 3u]);
+	case SET_UNITS:  return ps(o, UNIT_TAG[x % 3u]);
+	case SET_ADDR:   return ps(o, ADDR_TAG[2u - x % 3u]);
+	default:         return ps(o, x ? "ON" : "OFF");
 	}
 }
 
-/* The filter and the tones open as a numbered list (2.39): a number or UP / DOWN marks one, the two lines below say what
- * it is, and MENU takes it. RX TEST is not a choice of tones but starts something: apart, in another color. */
-static __attribute__((noinline)) void draw_pick(Work *w)
+/* Its number and its name, up to a column. */
+static char *set_name(char *o, unsigned row, unsigned width)
 {
-	static const char FILT[RX_SETS][2][22] = {
-		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
-		{ "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
-		{ "WITHOUT ANY AUDIO", "FILTER." },
-		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
-	};
-	static const char TONE[RX_TONES + 1u][2][22] = {
-		{ "THE DEFAULT. APRS IS", "1200/2200, NEAR IT." },
-		{ "THE OTHER PAIR THAT", "THE CHIP HAS." },
-		{ "AS 1, BUT WITH THE", "FILTER OF 2." },
-		{ "AS 2, BUT WITH THE", "FILTER OF 1." },
-		{ "COMPARES THE FOUR BY", "TURNS, AN HOUR OR +." },
-	};
-	int tones = w->set_row == SET_TONES;
-	unsigned i, n = set_count(w->set_row), now = set_get(w, w->set_row);
-	const char (*t)[22] = tones ? TONE[w->ed_val % (RX_TONES + 1u)] : FILT[w->ed_val % RX_SETS];
-	char b[32];
+	char *from = o;
 
-	pr(0, tones ? "5 TONES    0=DEFAULT" : "4 FILTER   0=DEFAULT", COLOR_NOTICE);
+	o = ps(ps(pi(o, (int)row + 1), " "), SET_NAME[row]);
+	while (o < from + width)
+		*o++ = ' ';
+	*o = 0;
+	return o;
+}
+
+/* An open row, all of them alike (2.40): its name; the options as a numbered list or the number with its range; what it
+ * is, down to the footer. A number marks an option or is typed, UP / DOWN move or step, 0 is the default, MENU takes it.
+ * RX TEST is not a choice of tones but starts something: apart, in another color. */
+static __attribute__((noinline)) void draw_open(Work *w)
+{
+	static const char NUM[3][4][22] = {        /* bottom-aligned */
+		{ "TIME THE RADIO SENDS", "BEFORE DATA. MORE IF", "OTHERS MISS YOUR", "PACKETS." },
+		{ "CHANCE TO SEND IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE.", "LESS IF IT IS BUSY." },
+		{ "", "", "TIME BETWEEN TRIES", "ON A FREE CHANNEL." },
+	};
+	static const char RANGE[3][22] = { " FROM 100 TO 1000", " FROM 1 TO 255", " FROM 10 TO 500" };
+	static const char OPT[SET_ROWS - SET_FILTER][RX_TONES + 1u][2][22] = {
+		{ { "THE RADIO'S OWN", "FILTERS AND GAIN." }, { "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
+		  { "WITHOUT ANY AUDIO", "FILTER." }, { "THE RADIO'S FILTERS,", "LESS GAIN." } },
+		{ { "THE DEFAULT. APRS IS", "1200/2200, NEAR IT." }, { "THE OTHER PAIR THAT", "THE CHIP HAS." },
+		  { "AS 1, BUT WITH THE", "FILTER OF 2." }, { "AS 2, BUT WITH THE", "FILTER OF 1." },
+		  { "COMPARES THE FOUR BY", "TURNS, AN HOUR OR +." } },
+		{ { "NO BEACON BY ITSELF.", "KEY 1 SENDS ONE." }, { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" },
+		  { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" }, { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" } },
+		{ { "KILOMETERS, TO THE", "STATIONS HEARD." }, { "MILES, TO THE", "STATIONS HEARD." },
+		  { "NAUTICAL MILES, TO", "THE STATIONS HEARD." } },
+		{ { "ALWAYS THE SAME.", "FOR APRSDROID." }, { "RANDOM, BUT IT STAYS", "THE SAME." },
+		  { "CHANGES BY ITSELF", "FROM TIME TO TIME." } },
+		{ { "THE APRS FREQUENCY", "SOUNDS AS USUAL." }, { "APRS IS SILENT, THE", "OTHER VFO SOUNDS." } },
+	};
+	unsigned row = w->set_row, i, n = set_count(row), now = set_get(w, row);
+	char b[48];
+
+	ps(set_name(b, row, 11), "0=DEFAULT");
+	pr(0, b, COLOR_NOTICE);
+	pr(9, row == SET_TONES && w->ed_val == RX_TONES ? "MENU START EXIT BACK" : "MENU OK  EXIT CANCEL", COLOR_DIM);
+	if (!n) {
+		if (w->ed_n)
+			ps(pi(ps(b, ">"), w->ed_val), "_");
+		else
+			(void)set_value(ps(b, ">"), row, w->ed_val);
+		pr(1, b, COLOR_RX);
+		(void)set_value(ps(b, " NOW "), row, now);
+		pr(2, b, COLOR_TEXT);
+		pr(3, w->ed_bad ? " OUT OF RANGE" : RANGE[row], w->ed_bad ? COLOR_TX : COLOR_TEXT);
+		pr(4, " UP/DN STEP  * ERASE", COLOR_DIM);
+		for (i = 0; i < 4u; i++)
+			pr((int)i + 5, NUM[row][i], COLOR_FILTER);
+		return;
+	}
 	for (i = 0; i < n; i++) {
-		int test = tones && i == RX_TONES, marked = i == w->ed_val;
+		int test = row == SET_TONES && i == RX_TONES, marked = i == w->ed_val;
 		char *o = ps(b, marked ? ">" : " ");
 
-		if (tones)
-			o = ps(ps(pi(o, (int)i + 1), " "), test ? "RX TEST" : TONE_TAG[i]);
-		else
-			o = ps(o, SET_TAG[i]);
+		if (row != SET_FILTER)             /* its names have their number */
+			o = ps(pi(o, (int)i + 1), " ");
+		o = set_value(o, row, i);
 		if (i == now)
 			ps(o, " (NOW)");
 		pr((int)i + (test ? 2 : 1), b, marked ? COLOR_RX : test ? COLOR_WAIT : COLOR_TEXT);
 	}
-	pr(7, t[0], COLOR_FILTER);
-	pr(8, t[1], COLOR_FILTER);
-	pr(9, tones && w->ed_val == RX_TONES ? "MENU START EXIT BACK" : "MENU OK  EXIT CANCEL", COLOR_DIM);
+	if (row == SET_BEACON && !w->bcn_len)
+		pr(6, "NO POSITION YET", COLOR_WAIT);
+	else if (row == SET_ADDR)
+		pr(6, "A CHANGE DISCONNECTS", COLOR_WAIT);
+	pr(7, OPT[row - SET_FILTER][w->ed_val][0], COLOR_FILTER);
+	pr(8, OPT[row - SET_FILTER][w->ed_val][1], COLOR_FILTER);
 }
 
 static __attribute__((noinline)) void draw_set(Work *w)
 {
-	static const char WHAT[SET_ROWS][4][22] = {
-		{ "TIME THE RADIO SENDS", "BEFORE DATA. MORE IF", "OTHERS MISS YOUR", "PACKETS." },
-		{ "CHANCE TO SEND IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE.", "LESS IF IT IS BUSY." },
-		{ "TIME BETWEEN TRIES", "ON A FREE CHANNEL.", "", "" },
-		{ "", "", "", "" },
-		{ "", "", "", "" },
-		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
-		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
-		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC IS", "FOR APRSDROID. NEW:", "ENDS THE CONNECTION." },
-		{ "NO SOUND ON THE APRS", "FREQUENCY. THE OTHER", "VFO SOUNDS AS USUAL.", "PACKETS STILL COME." },
-	};
-	static const char AGAIN[4][22] = { "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN.", "" };
-	static const char HOW[SET_ROWS][22] = {
-		"UP/DN OR 100-1000",
-		"UP/DN OR 1-255",
-		"UP/DN OR 10-500",
-		"",                                /* these two are lists: draw_pick */
-		"",
-		"1=OFF 2=10 3=15 4=30",
-		"1=KM 2=MI 3=NM",
-		"1=PUB 2=STAT 3=PRIV",
-		"1=OFF 2=ON",
-	};
+	static const char AGAIN[3][22] = { "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN." };
 	unsigned r;
 	char b[48];
 
 	clr(w->set_row < SET_ROWS ? "SETUP(1/2)" : w->set_row < SET_REPLY ? "SETUP(2/2)" : "REPLIES",
 	    link_name(w));                     /* 10 characters leave room for the link's 4 */
+	if (w->set_row == SET_QUICK && w->ed_on) {   /* 0 on it: asked first, five texts would be gone (2.40) */
+		pr(0, "3 QUICK REPLIES", COLOR_WAIT);
+		pr(2, "ALL FIVE BACK TO THE", COLOR_TEXT);
+		pr(3, "DEFAULT?", COLOR_TEXT);
+		pr(7, "THE ONES YOU WROTE", COLOR_FILTER);
+		pr(8, "WILL BE LOST.", COLOR_FILTER);
+		pr(9, "MENU YES     EXIT NO", COLOR_DIM);
+		return;
+	}
 	if (w->set_row == SET_RESTART && w->ed_on) {
-		pr(0, "BT RESTART", COLOR_WAIT);
-		for (r = 0; r < 4u; r++)
-			pr((int)r + 2, AGAIN[r], COLOR_FILTER);
-		pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
+		pr(0, "4 BT RESTART", COLOR_WAIT);
+		for (r = 0; r < 3u; r++)
+			pr((int)r + 6, AGAIN[r], COLOR_FILTER);
+		pr(9, "MENU START EXIT BACK", COLOR_DIM);
 		return;
 	}
 	if (w->set_row >= SET_ROWS) {
@@ -2492,27 +2511,13 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	if (!w->ed_on) {
 		for (r = 0; r < SET_ROWS; r++) {
 			b[0] = r == w->set_row ? '>' : ' ';
-			set_line(b + 1, r, set_get(w, r), 0);
+			(void)set_value(set_name(b + 1, r, w->rxtone > 1u && r == SET_TONES ? 9 : 10), r, set_get(w, r));
 			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
 		pr(9, "0 DEFAULT   A/B PAGE", COLOR_DIM);
 		return;
 	}
-	if (w->set_row == SET_FILTER || w->set_row == SET_TONES) {
-		draw_pick(w);
-		return;
-	}
-	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
-	pr(0, b, COLOR_NOTICE);
-	for (r = 0; r < 4u; r++)
-		pr((int)r + 2, WHAT[w->set_row][r], COLOR_FILTER);
-	if (w->ed_bad)
-		pr(6, "OUT OF RANGE", COLOR_TX);
-	else if (w->set_row == SET_BEACON && !w->bcn_len)
-		pr(6, "NO POSITION YET", COLOR_TX);
-	pr(7, HOW[w->set_row], COLOR_TEXT);
-	pr(8, set_count(w->set_row) ? "0 DEFAULT" : "0 DEFAULT    * ERASE", COLOR_DIM);
-	pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
+	draw_open(w);
 }
 
 static __attribute__((noinline)) void draw_test(Work *w, int anew)
@@ -3365,7 +3370,7 @@ static void set_step_val(Work *w, int up)
 {
 	unsigned v = w->ed_val, n = set_count(w->set_row);
 
-	if (w->set_row == SET_FILTER || w->set_row == SET_TONES)
+	if (n)
 		up = !up;                          /* lists: UP goes to the line above */
 	if (n)
 		v = (v + (up ? 1u : n - 1u)) % n;
@@ -3420,6 +3425,8 @@ static int set_key(Work *w, KEY_Code_t k)
 			w->set_row = w->set_row < SET_ROWS ? SET_CALL : 0;
 		else if (k == KEY_MENU)
 			set_open(w, w->set_row);
+		else if (dig == 0 && w->set_row == SET_QUICK)
+			w->ed_on = 1;              /* asks first */
 		else if (dig == 0 && w->set_row >= SET_ROWS)
 			text_default(w, w->set_row);
 		else if (dig == 0)
@@ -3428,6 +3435,13 @@ static int set_key(Work *w, KEY_Code_t k)
 			set_open(w, (unsigned)dig - 1u);
 		else if (dig > 0 && dig <= (int)(first ? REPLIES : SET_REPLY - SET_CALL))
 			set_open(w, (first ? first : SET_CALL) + (unsigned)dig - 1u);
+		return 0;
+	}
+	if (w->set_row == SET_QUICK) {
+		if (k == KEY_MENU)
+			text_default(w, SET_QUICK);
+		if (k == KEY_MENU || k == KEY_EXIT)
+			w->ed_on = 0;
 		return 0;
 	}
 	if (w->set_row == SET_RESTART) {
