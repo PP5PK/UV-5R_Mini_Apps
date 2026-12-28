@@ -119,7 +119,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.38"
+#define APP_VERSION "2.39"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -133,7 +133,7 @@
  * the window handling are those of TNC BLE 0.6 by @jpontius (KD8IAY); its FX.25 repair is left out.
  *
  * 2.11: a frame with one bad sample is mended (dx_mend). 1200/2400 is gone.
- * 2.23: a choice of receive filters again, the firmware's own (A) unless another is chosen.
+ * 2.23: a choice of receive filters again, the firmware's own (1) unless another is chosen.
  * 2.12: the receive filters and the gain are left as the firmware sets them. Without de-emphasis, without any filter and
  * with less gain it decoded the same (839 transmissions on one NRFB V0.05). */
 #define RX_SETS     4u
@@ -1220,7 +1220,7 @@ static void dx_reset(Work *w)
  * 8 the de-emphasis); REG_58 bits 9-8 are the FSK receive gain, 3 in the firmware's value. */
 static const uint16_t SET_2B[RX_SETS]  = { 0x0000u, 0x0100u, 0x0700u, 0x0000u };
 static const uint16_t SET_58[RX_SETS]  = { 0x0300u, 0x0300u, 0x0300u, 0x0100u };
-static const char     SET_TAG[RX_SETS][10] = { "A NORMAL", "B NO DEEM", "C FLAT", "D LOW" };
+static const char     SET_TAG[RX_SETS][10] = { "1 NORMAL", "2 NO DEEM", "3 FLAT", "4 LOW" };
 
 /* The chip has no Bell 202 (1200/2200 Hz) mode: 2200 is between the 1800 and the 2400 of the two it has. REG_58 bits
  * 12-10 are the RX mode, 3-1 the filter of the chip's modem: 1 goes with 1200/1800, 3 with 1200/2400. The other
@@ -2282,10 +2282,10 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 	},
 	{
 		"FILTER: RX AUDIO",
-		" A NORMAL AS IT IS",
-		" B NO DE-EMPHASIS",
-		" C FLAT, NO FILTERS",
-		" D LOW, LESS GAIN",
+		" 1 NORMAL AS IT IS",
+		" 2 NO DE-EMPHASIS",
+		" 3 FLAT, NO FILTERS",
+		" 4 LOW, LESS GAIN",
 		"HEARD AND % ARE KEPT",
 		" FOR EACH FILTER",
 		"* SETUP CHANGES IT",
@@ -2385,6 +2385,46 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 	}
 }
 
+/* The filter and the tones open as a numbered list (2.39): a number or UP / DOWN marks one, the two lines below say what
+ * it is, and MENU takes it. RX TEST is not a choice of tones but starts something: apart, in another color. */
+static __attribute__((noinline)) void draw_pick(Work *w)
+{
+	static const char FILT[RX_SETS][2][22] = {
+		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
+		{ "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
+		{ "WITHOUT ANY AUDIO", "FILTER." },
+		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
+	};
+	static const char TONE[RX_TONES + 1u][2][22] = {
+		{ "THE DEFAULT. APRS IS", "1200/2200, NEAR IT." },
+		{ "THE OTHER PAIR THAT", "THE CHIP HAS." },
+		{ "AS 1, BUT WITH THE", "FILTER OF 2." },
+		{ "AS 2, BUT WITH THE", "FILTER OF 1." },
+		{ "COMPARES THE FOUR BY", "TURNS, AN HOUR OR +." },
+	};
+	int tones = w->set_row == SET_TONES;
+	unsigned i, n = set_count(w->set_row), now = set_get(w, w->set_row);
+	const char (*t)[22] = tones ? TONE[w->ed_val % (RX_TONES + 1u)] : FILT[w->ed_val % RX_SETS];
+	char b[32];
+
+	pr(0, tones ? "5 TONES    0=DEFAULT" : "4 FILTER   0=DEFAULT", COLOR_NOTICE);
+	for (i = 0; i < n; i++) {
+		int test = tones && i == RX_TONES, marked = i == w->ed_val;
+		char *o = ps(b, marked ? ">" : " ");
+
+		if (tones)
+			o = ps(ps(pi(o, (int)i + 1), " "), test ? "RX TEST" : TONE_TAG[i]);
+		else
+			o = ps(o, SET_TAG[i]);
+		if (i == now)
+			ps(o, " (NOW)");
+		pr((int)i + (test ? 2 : 1), b, marked ? COLOR_RX : test ? COLOR_WAIT : COLOR_TEXT);
+	}
+	pr(7, t[0], COLOR_FILTER);
+	pr(8, t[1], COLOR_FILTER);
+	pr(9, tones && w->ed_val == RX_TONES ? "MENU START EXIT BACK" : "MENU OK  EXIT CANCEL", COLOR_DIM);
+}
+
 static __attribute__((noinline)) void draw_set(Work *w)
 {
 	static const char WHAT[SET_ROWS][4][22] = {
@@ -2392,26 +2432,19 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		{ "CHANCE TO SEND IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE.", "LESS IF IT IS BUSY." },
 		{ "TIME BETWEEN TRIES", "ON A FREE CHANNEL.", "", "" },
 		{ "", "", "", "" },
-		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN.", "+: THE OTHER FILTER" },
+		{ "", "", "", "" },
 		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
 		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
 		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC IS", "FOR APRSDROID. NEW:", "ENDS THE CONNECTION." },
 		{ "NO SOUND ON THE APRS", "FREQUENCY. THE OTHER", "VFO SOUNDS AS USUAL.", "PACKETS STILL COME." },
 	};
-	static const char FILT[RX_SETS][2][22] = {
-		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
-		{ "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
-		{ "WITHOUT ANY AUDIO", "FILTER." },
-		{ "THE RADIO'S FILTERS,", "LESS GAIN." },
-	};
 	static const char AGAIN[4][22] = { "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN.", "" };
-	static const char TEST[4][22] = { "THE FOUR TAKE TURNS,", "A MINUTE EACH, AND", "ARE COMPARED. TAKES", "AN HOUR OR MORE." };
 	static const char HOW[SET_ROWS][22] = {
 		"UP/DN OR 100-1000",
 		"UP/DN OR 1-255",
 		"UP/DN OR 10-500",
-		"1=A 2=B 3=C 4=D",
-		"UP/DN OR 1-4  5=TEST",
+		"",                                /* these two are lists: draw_pick */
+		"",
 		"1=OFF 2=10 3=15 4=30",
 		"1=KM 2=MI 3=NM",
 		"1=PUB 2=STAT 3=PRIV",
@@ -2423,7 +2456,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 	clr(w->set_row < SET_ROWS ? "SETUP(1/2)" : w->set_row < SET_REPLY ? "SETUP(2/2)" : "REPLIES",
 	    link_name(w));                     /* 10 characters leave room for the link's 4 */
 	if (w->set_row == SET_RESTART && w->ed_on) {
-		pr(0, "BT RESTART", COLOR_NOTICE);
+		pr(0, "BT RESTART", COLOR_WAIT);
 		for (r = 0; r < 4u; r++)
 			pr((int)r + 2, AGAIN[r], COLOR_FILTER);
 		pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
@@ -2453,8 +2486,7 @@ static __attribute__((noinline)) void draw_set(Work *w)
 			line_put(line, b);
 			pr((int)(r - first), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr(8, "0 DEFAULT", COLOR_DIM);
-		pr(9, first == SET_CALL ? "1-4 OPEN    A/B PAGE" : "1-5 TYPE   EXIT BACK", COLOR_DIM);
+		pr(9, first == SET_CALL ? "0 DEFAULT   A/B PAGE" : "0 DEFAULT  EXIT BACK", COLOR_DIM);
 		return;
 	}
 	if (!w->ed_on) {
@@ -2463,20 +2495,23 @@ static __attribute__((noinline)) void draw_set(Work *w)
 			set_line(b + 1, r, set_get(w, r), 0);
 			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr(9, "1-9 OPEN    A/B PAGE", COLOR_DIM);
+		pr(9, "0 DEFAULT   A/B PAGE", COLOR_DIM);
+		return;
+	}
+	if (w->set_row == SET_FILTER || w->set_row == SET_TONES) {
+		draw_pick(w);
 		return;
 	}
 	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
 	pr(0, b, COLOR_NOTICE);
 	for (r = 0; r < 4u; r++)
-		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
+		pr((int)r + 2, WHAT[w->set_row][r], COLOR_FILTER);
 	if (w->ed_bad)
 		pr(6, "OUT OF RANGE", COLOR_TX);
 	else if (w->set_row == SET_BEACON && !w->bcn_len)
 		pr(6, "NO POSITION YET", COLOR_TX);
 	pr(7, HOW[w->set_row], COLOR_TEXT);
-	if (!set_count(w->set_row))
-		pr(8, "* ERASES A DIGIT", COLOR_DIM);
+	pr(8, set_count(w->set_row) ? "0 DEFAULT" : "0 DEFAULT    * ERASE", COLOR_DIM);
 	pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
 }
 
@@ -3330,6 +3365,8 @@ static void set_step_val(Work *w, int up)
 {
 	unsigned v = w->ed_val, n = set_count(w->set_row);
 
+	if (w->set_row == SET_FILTER || w->set_row == SET_TONES)
+		up = !up;                          /* lists: UP goes to the line above */
 	if (n)
 		v = (v + (up ? 1u : n - 1u)) % n;
 	else if (w->set_row == SET_TXD)
@@ -3354,6 +3391,8 @@ static void text_default(Work *w, unsigned row)
 		}
 	} else if (row == SET_BTEXT) {
 		w->bcn_own = 0;                    /* the text goes with the phone's next position */
+	} else if (row == SET_QUICK) {             /* all five */
+		memcpy(w->reply, REPLY_DEF, sizeof w->reply);
 	} else if (row < SET_REPLY) {
 		return;
 	} else {
@@ -3411,6 +3450,8 @@ static int set_key(Work *w, KEY_Code_t k)
 			w->ed_bad = 1;
 	} else if (k == KEY_UP || k == KEY_DOWN) {
 		set_step_val(w, up);
+	} else if (dig == 0 && (set_count(w->set_row) || !w->ed_n)) {
+		w->ed_val = DEF[w->set_row];       /* no value starts with 0: the default, for MENU to take (2.39) */
 	} else if (set_count(w->set_row)) {
 		if (dig > 0 && dig <= (int)set_count(w->set_row))
 			w->ed_val = (uint16_t)(dig - 1);
