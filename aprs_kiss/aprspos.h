@@ -64,6 +64,7 @@ unsigned aprspos_build_ack_info(const char *to, const char *msgno, uint8_t *out,
 unsigned aprspos_build_ui(uint8_t *out, unsigned max, const char *dst, const char *src, const char *path,
 			  const uint8_t *info, unsigned info_len);
 
+int aprspos_report(const uint8_t *f, unsigned len);     /* 1: a position, status or object report */
 /* The text of a position, status or object report. */
 unsigned aprspos_comment(const uint8_t *f, unsigned len, char *out, unsigned cap);
 /* Another text in a position frame without FCS: the new length, 0 if it cannot be done. */

@@ -83,7 +83,7 @@
  * screen says "PRESS A/B FOR HELP" on its bottom row.
  *
  * Standalone APRS (1.97): compass bearing on line 5; key 1 sends the last learned position frame as a
- * manual beacon; key 4 opens the last 8 heard stations; key 6 opens the last 4 incoming messages to our
+ * manual beacon; key 4 opens the last 8 heard stations; key 6 opens the last 8 messages, for our
  * callsign with quick replies and automatic ACK while no BLE client is subscribed; key 5 cycles the
  * auto-beacon interval (OFF, 10M, 15M, 30M), also skipped while a BLE client is subscribed.
  */
@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.32"
+#define APP_VERSION "2.33"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -208,12 +208,12 @@ static int preset_of(uint32_t hz)
 enum { RK_ACL = 1, RK_UP = 2, RK_DOWN = 3 };
 enum { BYE_STAY = 1, BYE_CLOSE = 2, BYE_BEACON = 3, BYE_TEST = 4 };
 enum { VIEW_MAIN = 0, VIEW_HELP = 1, VIEW_STA = 2, VIEW_MSG = 3, VIEW_SET = 4, VIEW_TEST = 5,
-       VIEW_ONE = 6, VIEW_REPLY = 7, VIEW_TYPE = 8 };   /* one station, the replies, a text being typed (2.31) */
+       VIEW_ONE = 6, VIEW_REPLY = 7, VIEW_TYPE = 8, VIEW_READ = 9 };   /* one station, the replies, a text being typed (2.31), one message */
 enum { TY_TO, TY_TEXT, TY_CALL, TY_BCN, TY_REPLY };   /* what is typed; TY_REPLY + 0 to 4 a quick reply */
 enum { OUT_NONE, OUT_WAIT, OUT_ACK, OUT_REJ, OUT_LOST };
 #define BCN_MAX 128u
 #define STA_MAX 8u
-#define MSG_MAX 4u
+#define MSG_MAX 8u
 #define TEXT_MAX  60u                    /* a message typed here; APRS takes 67 */
 #define BTEXT_MAX 43u                    /* the text with a position: the APRS limit */
 #define REPLIES   5u
@@ -229,13 +229,17 @@ typedef struct {
 	char     raw[64];                  /* the start of its last packet, shown if there is no text (2.32) */
 } Station;
 
+/* A message, received or sent from here, newest first (2.33: one list). */
+enum { MSG_RADIO, MSG_PHONE, MSG_SENT };       /* for the radio's callsign, for the phone's if it has another, sent */
 typedef struct {
-	char     from[10];
+	char     call[10];                 /* the other station */
+	char     to[10];                   /* received: the callsign it was for */
 	char     text[68];
 	char     msgno[6];
-	uint32_t ms;
-	uint8_t  unread;
-} InMsg;
+	uint32_t ms;                       /* received or written */
+	uint32_t sent_ms;                  /* sent: the last try */
+	uint8_t  kind, unread, state, tries;
+} Msg;
 
 typedef struct {
 	Kiss     kiss;
@@ -300,7 +304,7 @@ typedef struct {
 	uint32_t ack_ms;                   /* last auto-ACK timestamp */
 	Station  sta[STA_MAX];             /* last 8 unique heard stations */
 	uint8_t  nsta;
-	InMsg    msgs[MSG_MAX];            /* last 4 incoming messages to own callsign */
+	Msg      msgs[MSG_MAX];
 	uint8_t  nmsg;
 	uint16_t nother;                   /* messages heard for other calls, and the last of those (2.31) */
 	char     other[10];
@@ -310,10 +314,7 @@ typedef struct {
 	char     bcn_text[BTEXT_MAX + 1u];
 	char     reply[REPLIES][REPLY_MAX + 1u];
 	char     sta_sel[10];              /* the station marked */
-	char     out_to[10], out_text[TEXT_MAX + 1u]; /* the last message sent from here: repeated until acknowledged */
-	uint8_t  out_state, out_try;
-	uint16_t out_no;
-	uint32_t out_ms;
+	uint16_t out_no;                   /* the number of the last message sent from here */
 	TextEntry_t te;                    /* typing: the firmware's own service (ui/textentry.h) */
 	char     out_new[10];              /* to whom the text being typed goes */
 	char     ty[TEXT_MAX + 1u];
@@ -857,7 +858,8 @@ static __attribute__((noinline)) void record_station(Work *w, const uint8_t *fra
 	unsigned idx;
 	Station s;
 
-	if (!aprspos_source(frame, len, call))
+	/* Stations that only pass messages have no position and no text: not in this list (2.33). */
+	if (!aprspos_report(frame, len) || !aprspos_source(frame, len, call))
 		return;
 	has_pos = aprspos_position(frame, len, &lat, &lon);
 	for (idx = 0; idx < w->nsta; idx++) {
@@ -899,10 +901,16 @@ static __attribute__((noinline)) void record_station(Work *w, const uint8_t *fra
 		w->view_dirty = 1;
 }
 
+/* The phone sends with another callsign than the radio. */
+static int two_calls(const Work *w)
+{
+	return w->own_call[0] && w->phone_call[0] && !same(w->own_call, w->phone_call);
+}
+
 static __attribute__((noinline)) void msg_ack(Work *w, const char *from, const char *msgno)
 {
 	/* Auto-ACK only when no BLE client is subscribed, or it has another callsign, so we do not collide with the watch. */
-	if (msgno[0] && (!(w->up && w->gatt.cccd) || (w->call_own && w->phone_call[0] && !same(w->phone_call, w->own_call))) &&
+	if (msgno[0] && (!(w->up && w->gatt.cccd) || two_calls(w)) &&
 	    (uint32_t)(gAppsUptimeMs - w->ack_ms) >= 3000u) {
 		uint8_t info[24];
 		unsigned ilen = aprspos_build_ack_info(from, msgno, info, sizeof info);
@@ -914,91 +922,135 @@ static __attribute__((noinline)) void msg_ack(Work *w, const char *from, const c
 	}
 }
 
-/* Messages typed here or picked from the quick replies (2.31). One at a time: numbered, and sent again after 25, 50 and
- * 100 s until the other side acknowledges it. */
-static void out_number(const Work *w, char *b)
+/* Room for a new message at the top. The oldest goes, but not one still being sent or being read. */
+static Msg *msg_add(Work *w, unsigned kind, const char *call, const char *text)
 {
-	*b++ = 'K';                                /* not a number the phone app would use */
-	*b++ = (char)('0' + w->out_no / 100u % 10u);
-	*b++ = (char)('0' + w->out_no / 10u % 10u);
-	*b++ = (char)('0' + w->out_no % 10u);
-	*b = 0;
+	int open = w->view == VIEW_MSG || w->view == VIEW_READ || w->view == VIEW_REPLY || w->view == VIEW_TYPE;
+	unsigned i, last;
+	Msg *m;
+
+	if (w->nmsg < MSG_MAX) {
+		last = w->nmsg++;
+	} else {
+		for (last = MSG_MAX - 1u; last > 0u; last--)
+			if (w->msgs[last].state != OUT_WAIT && !(open && last == w->msg_sel))
+				break;
+		if (!last)
+			last = MSG_MAX - 1u;
+	}
+	for (i = last; i > 0u; i--)
+		w->msgs[i] = w->msgs[i - 1u];
+	if (open && w->nmsg > 1u && w->msg_sel < last)
+		w->msg_sel++;                      /* the marked one stays marked */
+	m = &w->msgs[0];
+	memset(m, 0, sizeof *m);
+	m->kind = (uint8_t)kind;
+	set_text(m->call, sizeof m->call, call);
+	set_text(m->text, sizeof m->text, text);
+	m->ms = gAppsUptimeMs;
+	w->view_dirty = 1;
+	return m;
 }
 
-static __attribute__((noinline)) void out_put(Work *w)
+static void msg_del(Work *w, unsigned at)
 {
-	char t[TEXT_MAX + 6u];
-	uint8_t info[TEXT_MAX + 18u];
-	char *o = ps(t, w->out_text);
+	unsigned i;
 
-	*o++ = '{';
-	out_number(w, o);
-	w->out_ms = gAppsUptimeMs;
-	w->out_try++;
-	tx_ui(w, info, aprspos_build_msg_info(w->out_to, t, info, sizeof info), "MESSAGE SENT");
+	if (at >= w->nmsg)
+		return;
+	w->nmsg--;
+	for (i = at; i < w->nmsg; i++)
+		w->msgs[i] = w->msgs[i + 1u];
+	if (w->msg_sel >= w->nmsg)
+		w->msg_sel = w->nmsg ? (uint8_t)(w->nmsg - 1u) : 0u;
+}
+
+/* Messages typed here or picked from the quick replies (2.31): numbered, and sent again after 25, 50 and 100 s until the
+ * other side acknowledges them. */
+static __attribute__((noinline)) void out_put(Work *w, Msg *m)
+{
+	char t[TEXT_MAX + 8u];
+	uint8_t info[TEXT_MAX + 20u];
+
+	ps(ps(ps(t, m->text), "{"), m->msgno);
+	m->sent_ms = gAppsUptimeMs;
+	m->tries++;
+	tx_ui(w, info, aprspos_build_msg_info(m->call, t, info, sizeof info), "MESSAGE SENT");
 	w->view_dirty = 1;
+}
+
+static void out_start(Work *w, Msg *m)
+{
+	char *o = m->msgno;
+
+	w->out_no = (uint16_t)((w->out_no + 1u) % 1000u);
+	*o++ = 'K';                                /* not a number the phone app would use */
+	*o++ = (char)('0' + w->out_no / 100u);
+	*o++ = (char)('0' + w->out_no / 10u % 10u);
+	*o++ = (char)('0' + w->out_no % 10u);
+	*o = 0;
+	m->tries = 0;
+	m->state = OUT_WAIT;
+	out_put(w, m);
 }
 
 static void out_send(Work *w, const char *to, const char *text)
 {
-	set_text(w->out_to, sizeof w->out_to, to);
-	set_text(w->out_text, sizeof w->out_text, text);
-	w->out_no = (uint16_t)((w->out_no + 1u) % 1000u);
-	w->out_try = 0;
-	w->out_state = OUT_WAIT;
-	out_put(w);
+	out_start(w, msg_add(w, MSG_SENT, to, text));
+	w->msg_sel = 0;
 }
 
 static void out_tick(Work *w)
 {
-	if (w->out_state != OUT_WAIT || (uint32_t)(gAppsUptimeMs - w->out_ms) < 12500u << (w->out_try < 3u ? w->out_try : 3u))
-		return;
-	if (w->out_try < OUT_TRIES) {
-		out_put(w);
-		return;
+	unsigned i;
+
+	for (i = 0; i < w->nmsg; i++) {
+		Msg *m = &w->msgs[i];
+
+		if (m->state != OUT_WAIT || (uint32_t)(gAppsUptimeMs - m->sent_ms) < 12500u << (m->tries < 3u ? m->tries : 3u))
+			continue;
+		if (m->tries < OUT_TRIES) {
+			out_put(w, m);
+		} else {
+			m->state = OUT_LOST;
+			say(w, "NOT DELIVERED", 1);
+			w->view_dirty = 1;
+		}
 	}
-	w->out_state = OUT_LOST;
-	say(w, "MESSAGE: NO ACK", 1);
-	w->view_dirty = 1;
 }
 
-/* What became of it, for the messages screen. */
-static int out_line(const Work *w, char *b)
+/* An ack or a refusal, also one that comes after the last try. */
+static void out_acked(Work *w, const char *from, const char *msgno, int ack)
 {
-	static const char S[5][10] = { "", "SENT ", "ACK FROM ", "REJ FROM ", "NO ACK " };
+	unsigned i;
 
-	if (!w->out_state)
-		return 0;
-	b = ps(b, S[w->out_state]);
-	if (w->out_state == OUT_WAIT) {
-		b = pi(b, w->out_try);
-		b = ps(b, "/4 ");
+	for (i = 0; i < w->nmsg; i++) {
+		Msg *m = &w->msgs[i];
+
+		if ((m->state == OUT_WAIT || m->state == OUT_LOST) && same(m->call, from) && same(m->msgno, msgno)) {
+			char b[24];
+
+			m->state = ack ? OUT_ACK : OUT_REJ;
+			ps(ps(b, ack ? "ACK FROM " : "REFUSED "), from);
+			say(w, b, !ack);
+			w->view_dirty = 1;
+		}
 	}
-	ps(b, w->out_to);
-	return 1;
 }
 
 static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, unsigned len)
 {
-	char from[10], to[10], text[68], msgno[6], no[6];
+	char from[10], to[10], text[68], msgno[6];
 	unsigned i;
 	int kind = aprspos_msg_parse(frame, len, from, to, text, sizeof text, msgno, sizeof msgno);
+	int own = kind && w->own_call[0] && aprspos_call_match(to, w->own_call);
+	Msg *m;
 
-	if (kind == 2 && w->out_state == OUT_WAIT && w->own_call[0] && aprspos_call_match(to, w->own_call) &&
-	    same(from, w->out_to)) {
-		out_number(w, no);
-		if (same(no, msgno)) {
-			char b[24];
-
-			w->out_state = text[0] == 'A' ? OUT_ACK : OUT_REJ;
-			ps(ps(b, text[0] == 'A' ? "ACK FROM " : "REJ FROM "), from);
-			say(w, b, text[0] != 'A');
-			w->view_dirty = 1;
-		}
-	}
+	if (kind == 2 && own)
+		out_acked(w, from, msgno, text[0] == 'A');
 	if (kind != 1)
 		return;
-	if (!w->own_call[0] || !aprspos_call_match(to, w->own_call)) {
+	if (!own && !(two_calls(w) && aprspos_call_match(to, w->phone_call))) {
 		w->nother++;
 		set_text(w->other, sizeof w->other, to);
 		if (w->view == VIEW_MSG)
@@ -1008,35 +1060,23 @@ static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, 
 	upstr(text);
 	/* The same one again, digipeated or sent anew as our ack was lost: it is acknowledged, not listed twice (2.31). */
 	for (i = 0; i < w->nmsg; i++) {
-		const InMsg *m = &w->msgs[i];
-
-		if (same(m->from, from) && same(m->msgno, msgno) && same(m->text, text) &&
-		    (uint32_t)(gAppsUptimeMs - m->ms) < (msgno[0] ? 1800000u : 60000u)) {
-			msg_ack(w, from, msgno);
-			return;
-		}
+		m = &w->msgs[i];
+		if (m->kind != MSG_SENT && same(m->call, from) && same(m->msgno, msgno) && same(m->text, text) &&
+		    (uint32_t)(gAppsUptimeMs - m->ms) < (msgno[0] ? 1800000u : 60000u))
+			break;
 	}
-	if (w->nmsg < MSG_MAX)
-		w->nmsg++;
-	if ((w->view == VIEW_MSG || w->view == VIEW_REPLY || w->view == VIEW_TYPE) && w->nmsg > 1u && w->msg_sel + 1u < w->nmsg)
-		w->msg_sel++;                      /* the one being read stays on the screen */
-	for (i = w->nmsg - 1u; i > 0u; i--)
-		w->msgs[i] = w->msgs[i - 1u];
-	memset(&w->msgs[0], 0, sizeof w->msgs[0]);
-	set_text(w->msgs[0].from, sizeof w->msgs[0].from, from);
-	set_text(w->msgs[0].text, sizeof w->msgs[0].text, text);
-	set_text(w->msgs[0].msgno, sizeof w->msgs[0].msgno, msgno);
-	w->msgs[0].ms = gAppsUptimeMs;
-	w->msgs[0].unread = 1;
-	{
-		char b[22];
+	if (i == w->nmsg) {
+		char b[24];
 
+		m = msg_add(w, own ? MSG_RADIO : MSG_PHONE, from, text);
+		set_text(m->to, sizeof m->to, to);
+		set_text(m->msgno, sizeof m->msgno, msgno);
+		m->unread = 1;
 		ps(ps(b, "MSG FROM "), from);
 		say(w, b, 0);
 	}
-	if (w->view == VIEW_MSG)
-		w->view_dirty = 1;
-	msg_ack(w, from, msgno);
+	if (own)                                   /* one for the phone's callsign is the phone's to acknowledge */
+		msg_ack(w, from, msgno);
 }
 
 static void heard(Work *w, const uint8_t *frame, unsigned len)
@@ -1609,8 +1649,11 @@ static void learn_own(Work *w, const uint8_t *frame, unsigned len)
 	if (!len)
 		return;
 	if (aprspos_source(frame, len, call)) {
-		if (!w->call_own || !same(call, w->own_call))   /* what this app sends comes by here too */
+		/* What this app sends comes by here too. */
+		if ((!w->call_own || !same(call, w->own_call)) && !same(w->phone_call, call)) {
 			set_text(w->phone_call, sizeof w->phone_call, call);
+			w->own_dirty = 1;
+		}
 		if (!w->call_own)
 			set_text(w->own_call, sizeof w->own_call, call);
 	}
@@ -1969,11 +2012,11 @@ static int32_t get32(const uint8_t *p)
 #define SET_LEN  4u
 #define SET_MARK 0x5Au
 /* 2.31, after those: OWN_MARK, flags (bit 0 callsign, bit 1 beacon text typed here), the callsign in 9 bytes, and the
- * quick replies, a length and the text each. At most 251 bytes in all; an app may keep 256. */
+ * quick replies, a length and the text each; then the phone's callsign in 9 bytes (2.33). */
 #define OWN_MARK 0x5Bu
-#define OWN_LEN  (11u + REPLIES * (REPLY_MAX + 1u))
+#define OWN_LEN  (20u + REPLIES * (REPLY_MAX + 1u))
 #define REC_MAX  (13u + BCN_MAX + SET_LEN + OWN_LEN)
-_Static_assert(REC_MAX <= 256u, "an app may keep 256 bytes");
+_Static_assert(REC_MAX <= APPDATA_CAPACITY, "what an app may keep");
 _Static_assert(REC_MAX <= KISS_AIR_MAX, "the record is put together in scratch");
 
 static void load_own(Work *w, const uint8_t *q, unsigned n)
@@ -2004,6 +2047,14 @@ static void load_own(Work *w, const uint8_t *q, unsigned n)
 		w->reply[i][k] = 0;
 		at += k;
 	}
+	if (at + 9u <= n) {
+		char c[10];
+
+		memcpy(c, q + at, 9);
+		c[9] = 0;
+		if (aprspos_call_ok(c))
+			set_text(w->phone_call, sizeof w->phone_call, c);
+	}
 }
 
 static unsigned save_own(const Work *w, uint8_t *q)
@@ -2019,7 +2070,8 @@ static unsigned save_own(const Work *w, uint8_t *q)
 		q[at] = (uint8_t)k;
 		at += k + 1u;
 	}
-	return at;
+	memcpy(q + at, w->phone_call, 9);
+	return at + 9u;
 }
 
 static void load_mode(Work *w)
@@ -2108,7 +2160,7 @@ static void line_put(char dst[22], const char *src)
 {
 	int i = 0;
 
-	while (src[i] && i < 21) {
+	while (src[i] && i < 20) {
 		dst[i] = src[i];
 		i++;
 	}
@@ -2138,19 +2190,19 @@ static int same_screen(const Work *w, char lines[9][22], const char *right)
 static __attribute__((noinline)) char *put_age(char *o, uint32_t ms)
 {
 	uint32_t s = (uint32_t)(gAppsUptimeMs - ms) / 1000u;
-	char u = 'S';
+	const char *u = "S";
 
-	if (s >= 3600u) {
+	if (s >= 86400u) {
+		s /= 86400u;
+		u = "D";
+	} else if (s >= 3600u) {
 		s /= 3600u;
-		u = 'H';
+		u = "H";
 	} else if (s >= 60u) {
 		s /= 60u;
-		u = 'M';
+		u = "'";                           /* minutes: M is meters here (2.33) */
 	}
-	o = pi(o, (int)s);
-	*o++ = u;
-	*o = 0;
-	return o;
+	return ps(pi(o, (int)s), u);
 }
 
 static unsigned unread_count(const Work *w)
@@ -2168,6 +2220,12 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 	Print(r, t, c);
 }
 
+/* The marked line of a list: a bar in its color (2.33). */
+static __attribute__((noinline)) void pr_bar(int r, const char *t, uint16_t c)
+{
+	UI_PrintPadded(t, 2, (uint8_t)(16 + 11 * r), COLOR_BG, c, 21);
+}
+
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
 
 /* The help (2.16): the keys, what the main screen shows, the counters, the transmit settings, and the rare counters. */
@@ -2183,7 +2241,7 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"5 AUTO BEACON",
 		"6 MESSAGES",
 		"0 CLEAR COUNTERS",
-		"* SETUP: ALL THE REST",
+		"* SETUP: THE REST",
 	},
 	{
 		"TOP RIGHT: BLUETOOTH",
@@ -2197,18 +2255,18 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"BELOW IT: NOTICES",
 	},
 	{
-		"6: MENU ANSWERS THE",
-		" MESSAGE, 0 WRITES A",
-		" NEW ONE. IT IS SENT",
-		" UP TO 4 TIMES UNTIL",
-		" AN ACK COMES BACK",
-		"4: MENU SHOWS THE",
-		" TEXT OF A STATION",
-		"YOUR CALL, BEACON AND",
+		"6 MESSAGES. SENT:",
+		" YELLOW SENDING, 4X",
+		" GREEN DELIVERED",
+		" ORANGE NO ACK CAME",
+		"RECEIVED: BLUE NEW",
+		"4 STATIONS WITH A",
+		" POSITION OR A TEXT",
+		"YOUR CALL, BEACON,",
 		"REPLIES: * THEN A/B",
 	},
 	{
-		"RX    PACKETS DECODED",
+		"RX    DECODED",
 		"TX    PACKETS SENT",
 		"DENY  TX REFUSED",
 		"ERR   BAD READINGS",
@@ -2230,7 +2288,7 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"* CHANGES THEM",
 	},
 	{
-		"FILTER: RECEIVE AUDIO",
+		"FILTER: RX AUDIO",
 		" A NORMAL AS IT IS",
 		" B NO DE-EMPHASIS",
 		" C FLAT, NO FILTERS",
@@ -2243,12 +2301,12 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 	{
 		"RX: THE CHIP'S TONES",
 		"APRS SENDS 1200 AND",
-		"2200 HZ. THE CHIP HAS",
+		"2200HZ. THE CHIP HAS",
 		"ONLY 1200/1800 AND",
 		"1200/2400. + HAS THE",
 		"OTHER PAIR'S FILTER",
-		"SPEED: ALWAYS 1200BPS",
-		"* SETUP, 5 CHANGES IT",
+		"SPEED ALWAYS 1200BPS",
+		"* SETUP, 5 CHANGES",
 		" AND HAS A TEST",
 	},
 };
@@ -2274,7 +2332,7 @@ static __attribute__((noinline)) void draw_help(Work *w)
 		pi(ps(b, " FROM PHONE "), w->kiss.ignored);
 		pr(7, b, COLOR_TEXT);
 	}
-	ps(ps(pi(b, (int)w->page + 1), "/8"), " A/B NEXT EXIT END");
+	ps(ps(pi(b, (int)w->page + 1), "/8"), "  A/B NEXT  EXIT");
 	pr(9, b, COLOR_DIM);
 }
 
@@ -2336,15 +2394,15 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 static __attribute__((noinline)) void draw_set(Work *w)
 {
 	static const char WHAT[SET_ROWS][4][22] = {
-		{ "TIME THE RADIO SENDS", "BEFORE THE DATA. MORE", "IF OTHERS MISS YOUR", "PACKETS." },
-		{ "CHANCE TO TRANSMIT IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE. LESS", "ON A BUSY CHANNEL." },
-		{ "TIME BETWEEN TRIES ON", "A FREE CHANNEL.", "", "" },
+		{ "TIME THE RADIO SENDS", "BEFORE DATA. MORE IF", "OTHERS MISS YOUR", "PACKETS." },
+		{ "CHANCE TO SEND IN", "EACH SLOT, WHEN THE", "CHANNEL IS FREE.", "LESS IF IT IS BUSY." },
+		{ "TIME BETWEEN TRIES", "ON A FREE CHANNEL.", "", "" },
 		{ "", "", "", "" },
-		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN.", "+ OTHER PAIR'S FILTER" },
+		{ "WHICH TONES THE CHIP", "LISTENS FOR. APRS IS", "1200/2200, BETWEEN.", "+: THE OTHER FILTER" },
 		{ "SENDS YOUR LAST", "POSITION WHILE NO", "PHONE IS CONNECTED.", "" },
 		{ "FOR THE DISTANCE OF", "THE STATIONS.", "", "" },
-		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC FOR", "APRSDROID. A CHANGE", "ENDS THE CONNECTION." },
-		{ "NO SOUND ON THE APRS", "FREQUENCY. THE OTHER", "VFO SOUNDS AS USUAL.", "PACKETS STILL COME IN" },
+		{ "HOW THE PHONE FINDS", "THE RADIO. PUBLIC IS", "FOR APRSDROID. NEW:", "ENDS THE CONNECTION." },
+		{ "NO SOUND ON THE APRS", "FREQUENCY. THE OTHER", "VFO SOUNDS AS USUAL.", "PACKETS STILL COME." },
 	};
 	static const char FILT[RX_SETS][2][22] = {
 		{ "THE RADIO'S OWN", "FILTERS AND GAIN." },
@@ -2373,30 +2431,28 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		for (r = SET_CALL; r < SET_ALL; r++) {
 			char line[22], *o = b;
 
-			*o++ = r == w->set_row ? '>' : ' ';
 			o = ps(pi(o, (int)(r - SET_CALL) + 1), " ");
 			if (r == SET_CALL)
 				ps(ps(o, "CALL   "), w->own_call[0] ? w->own_call : "NOT SET");
 			else if (r == SET_BTEXT && !w->bcn_len)
 				ps(o, "BEACON NO POSITION");
 			else if (r == SET_BTEXT)
-				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON "), 15);
+				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON "), 12);
 			else
 				ps(o, w->reply[r - SET_REPLY]);
 			upstr(b);
 			line_put(line, b);
-			pr((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+			(r == w->set_row ? pr_bar : pr)((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr(7, "3-7 ARE QUICK REPLIES", COLOR_FILTER);
+		pr(7, "3-7: QUICK REPLIES", COLOR_FILTER);
 		pr(8, "MENU/1-7 TYPE  0 DEF", COLOR_DIM);
 		pr(9, "A/B BACK  EXIT LEAVE", COLOR_DIM);
 		return;
 	}
 	if (!w->ed_on) {
 		for (r = 0; r < SET_ROWS; r++) {
-			b[0] = r == w->set_row ? '>' : ' ';
-			set_line(b + 1, r, set_get(w, r), 0);
-			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+			set_line(b, r, set_get(w, r), 0);
+			(r == w->set_row ? pr_bar : pr)((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
 		pr(9, "1-9 OPEN  A/B TEXTS", COLOR_DIM);
 		return;
@@ -2429,10 +2485,10 @@ static __attribute__((noinline)) void draw_test(Work *w, int anew)
 	for (i = 0; i < RX_TONES; i++) {
 		unsigned t = o[i], n = w->test_n[t], pc = n ? test_good(w, t) * 100u / n : 0u;
 
-		q = ps(ps(ps(ps(b, t == w->test_sel ? ">" : " "), TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
+		q = ps(ps(ps(b, TONE_TAG[t]), t < 2u ? " " : ""), pc < 10u ? "  " : pc < 100u ? " " : "");
 		q = ps(pi(q, (int)pc), "% ");
 		pi(q, (int)n);
-		pr((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT);
+		(t == w->test_sel ? pr_bar : pr)((int)i, b, t == w->test_sel ? COLOR_RX : COLOR_TEXT);
 	}
 	v = test_verdict(w, o);
 	if (v == 2)
@@ -2446,7 +2502,7 @@ static __attribute__((noinline)) void draw_test(Work *w, int anew)
 	pr(9, "EXIT: IT GOES ON", COLOR_DIM);
 }
 
-/* A text over n rows of 21 characters, from row r. */
+/* A text over n rows of 20 characters, from row r. */
 static void pr_wrap(int r, int n, const char *t, uint16_t c)
 {
 	char line[22];
@@ -2454,10 +2510,45 @@ static void pr_wrap(int r, int n, const char *t, uint16_t c)
 	for (; n > 0; n--, r++) {
 		unsigned k = 0;
 
-		while (k < 21u && *t)
+		while (k < 20u && *t)
 			line[k++] = *t++;
 		line[k] = 0;
 		pr(r, line, c);
+	}
+}
+
+/* The same, broken between words, or anywhere if it does not fit so (2.33). */
+static void pr_words(int r, int n, const char *t, uint16_t c)
+{
+	int draw, rows = 0;
+
+	for (draw = 0; draw < 2; draw++) {
+		const char *p = t;
+
+		for (rows = 0; *p && rows <= n; rows++) {
+			char line[22];
+			unsigned k = 0, cut = 0, i;
+
+			while (*p == ' ')
+				p++;
+			while (k < 20u && p[k]) {
+				if (p[k] == ' ')
+					cut = k;
+				k++;
+			}
+			if (p[k] && p[k] != ' ' && cut)
+				k = cut;
+			for (i = 0; i < k; i++)
+				line[i] = p[i];
+			line[k] = 0;
+			if (draw)
+				pr(r + rows, line, c);
+			p += k;
+		}
+		if (!draw && rows > n) {
+			pr_wrap(r, n, t, c);
+			return;
+		}
 	}
 }
 
@@ -2481,26 +2572,54 @@ static char *sta_dist(const Work *w, const Station *st, char *o)
 	return o;
 }
 
+/* A line of a list: left, a middle that ends in column 15, a right that ends in column 20. */
+static void put_cols(char *b, const char *left, const char *mid, const char *right)
+{
+	unsigned i, n;
+
+	for (i = 0; i < 20u; i++)
+		b[i] = i < 20u && *left ? *left++ : ' ';
+	b[20] = 0;
+	for (n = 0; mid[n]; n++)
+		;
+	if (n && n <= 15u && (n == 15u || b[15u - n] == ' '))
+		for (i = 0; i < n; i++)
+			b[15u - n + i] = mid[i];
+	for (n = 0; right[n]; n++)
+		;
+	for (i = 0; i < n && n <= 4u; i++)
+		b[20u - n + i] = right[i];
+}
+
 static __attribute__((noinline)) void draw_stations(Work *w)
 {
-	unsigned r, at = sta_index(w);
+	unsigned r, i, at = sta_index(w);
 
 	clr("STATIONS", link_name(w));
 	if (!w->nsta)
 		pr(3, "NO STATIONS YET", COLOR_DIM);
 	for (r = 0; r < w->nsta; r++) {
 		const Station *st = &w->sta[r];
-		char b[48], line[22];
-		char *o = sta_dist(w, st, ps(ps(b, r == at ? ">" : " "), st->call));
+		char b[24], d[24], a[12];
 
-		*o++ = ' ';
-		put_age(o, st->ms);
-		line_put(line, b);
-		pr((int)r, line, r == at ? COLOR_RX : COLOR_TEXT);
+		/* The distance without direction, and from 10 on without decimals: the station's own screen has it all. */
+		*sta_dist(w, st, d) = 0;
+		for (i = 1; d[0] && d[i] && d[i] != ' '; i++)
+			if (d[i] == '.' && i > 2u) {
+				unsigned k;
+
+				for (k = i; (d[k] = d[k + 2u]) != 0; k++)
+					;
+			}
+		if (d[0])
+			d[i] = 0;
+		put_age(a, st->ms);
+		put_cols(b, st->call, d[0] ? d + 1 : "", a);
+		(r == at ? pr_bar : pr)((int)r, b, r == at ? COLOR_RX : COLOR_TEXT);
 	}
 	if (w->nsta)
-		pr(8, "MENU READ   0 WRITE", COLOR_DIM);
-	pr(9, "UP/DN MARK  EXIT BACK", COLOR_DIM);
+		pr(8, "MENU OPEN   * DELETE", COLOR_DIM);
+	pr(9, w->nsta ? "0 WRITE    EXIT BACK" : "EXIT BACK", COLOR_DIM);
 }
 
 /* One station and what it says (2.31). */
@@ -2516,69 +2635,93 @@ static __attribute__((noinline)) void draw_one(Work *w)
 		aprspos_coords(st->lat, st->lon, b);
 		pr(1, b, COLOR_FILTER);
 		*sta_dist(w, st, b) = 0;
-		line_put(line, w->own_known ? b + 1 : "YOUR POSITION UNKNOWN");
+		line_put(line, w->own_known ? b + 1 : "OWN POS. UNKNOWN");
 		pr(2, line, COLOR_FILTER);
 	} else {
 		pr(1, "NO POSITION SENT YET", COLOR_FILTER);
 	}
 	if (st->text[0]) {
-		pr_wrap(4, 3, st->text, COLOR_TEXT);
+		pr_words(4, 4, st->text, COLOR_TEXT);
 	} else {
-		pr(3, "NO TEXT. LAST PACKET:", COLOR_DIM);
+		pr(3, "NO TEXT. PACKET:", COLOR_DIM);
 		pr_wrap(4, 3, st->raw, COLOR_DIM);
 	}
-	pr(8, "0 WRITE TO IT", COLOR_DIM);
-	pr(9, "UP/DN NEXT  EXIT BACK", COLOR_DIM);
+	pr(8, "UP/DN NEXT  * DELETE", COLOR_DIM);
+	pr(9, "0 WRITE    EXIT BACK", COLOR_DIM);
 }
 
+static uint16_t msg_color(const Msg *m)
+{
+	if (m->kind != MSG_SENT)
+		return m->unread ? COLOR_INFO : COLOR_TEXT;
+	return m->state == OUT_ACK ? COLOR_RX : m->state == OUT_WAIT ? COLOR_NOTICE : m->state == OUT_LOST ? COLOR_WAIT : COLOR_TX;
+}
+
+/* The list (2.33): who, for the radio or the phone or sent from here, and how long ago. Sent ones have the color of their
+ * fate: yellow under way, green acknowledged, orange no ack after the last try, red refused. Unread ones are blue. */
 static __attribute__((noinline)) void draw_messages(Work *w)
 {
-	char b[48], line[22];
+	char b[48], a[12];
+	unsigned r;
 
 	clr("MESSAGES", link_name(w));
+	for (r = 0; r < w->nmsg; r++) {
+		const Msg *m = &w->msgs[r];
+
+		put_age(a, m->ms);
+		put_cols(b, m->call, m->kind == MSG_SENT ? "SENT" : m->kind == MSG_PHONE ? "PHONE" : two_calls(w) ? "RADIO" : "IN", a);
+		(r == w->msg_sel ? pr_bar : pr)((int)r, b, msg_color(m));
+	}
 	if (!w->nmsg) {
 		pr(0, "NO MESSAGES YET", COLOR_TEXT);
 		if (w->own_call[0]) {
-			ps(ps(b, "FOR "), w->own_call);
-			line_put(line, b);
-			pr(1, line, COLOR_RX);
+			ps(ps(b, "RADIO "), w->own_call);
+			pr(2, b, COLOR_RX);
 		} else {
-			pr(1, "NO CALLSIGN YET:", COLOR_WARN);
-			pr(2, "* SETUP, A/B, 1", COLOR_WARN);
+			pr(2, "NO CALLSIGN YET:", COLOR_WARN);
+			pr(3, "* SETUP, A/B, 1", COLOR_WARN);
+		}
+		if (two_calls(w)) {
+			ps(ps(b, "PHONE "), w->phone_call);
+			pr(3, b, COLOR_RX);
 		}
 		pi(ps(b, "FOR OTHERS: "), w->nother);
-		pr(4, b, COLOR_FILTER);
+		pr(5, b, COLOR_FILTER);
 		if (w->nother) {
 			ps(ps(b, "LAST TO "), w->other);
-			line_put(line, b);
-			pr(5, line, COLOR_FILTER);
+			pr(6, b, COLOR_FILTER);
 		}
-	} else {
-		InMsg *m;
-		char *o;
-
-		if (w->msg_sel >= w->nmsg)
-			w->msg_sel = 0;
-		m = &w->msgs[w->msg_sel];
-		m->unread = 0;
-		o = pi(b, (int)w->msg_sel + 1);
-		*o++ = '/';
-		o = pi(o, (int)w->nmsg);
-		*o++ = ' ';
-		o = ps(o, m->from);
-		*o++ = ' ';
-		put_age(o, m->ms);
-		line_put(line, b);
-		pr(0, line, COLOR_RX);
-		pr_wrap(1, 4, m->text, COLOR_TEXT);
 	}
-	/* The message sent from here, and why the radio did not send if it did not. */
-	if (out_line(w, b))
-		pr(6, b, w->out_state == OUT_ACK ? COLOR_RX : w->out_state == OUT_WAIT ? COLOR_NOTICE : COLOR_WARN);
-	if (w->warn && w->why[0] && w->out_state == OUT_WAIT)
-		pr(7, w->why, COLOR_WARN);
-	pr(8, w->nmsg ? "MENU REPLY  0 WRITE" : "0 WRITE A MESSAGE", COLOR_DIM);
-	pr(9, w->nmsg > 1u ? "UP/DN NEXT  EXIT BACK" : "EXIT BACK", COLOR_DIM);
+	if (w->nmsg)
+		pr(8, "MENU OPEN   * DELETE", COLOR_DIM);
+	pr(9, "0 NEW      EXIT BACK", COLOR_DIM);
+}
+
+/* One message, and what can be done with it. */
+static __attribute__((noinline)) void draw_read(Work *w)
+{
+	Msg *m = &w->msgs[w->msg_sel];
+	char b[48];
+	int sent = m->kind == MSG_SENT;
+
+	m->unread = 0;
+	clr(sent ? "SENT" : "RECEIVED", link_name(w));
+	put_age(ps(ps(ps(b, sent ? "TO " : "FROM "), m->call), " "), m->ms);
+	pr(0, b, COLOR_RX);
+	if (!sent) {
+		ps(ps(ps(b, "TO "), m->to), m->kind == MSG_PHONE ? " PHONE" : two_calls(w) ? " RADIO" : "");
+		pr(1, b, COLOR_FILTER);
+	} else {
+		if (m->state == OUT_WAIT)
+			ps(ps(pi(ps(b, "SENDING, "), m->tries), " OF 4"), "");
+		else
+			ps(b, m->state == OUT_ACK ? "DELIVERED" : m->state == OUT_REJ ? "REFUSED BY IT" : "NOT DELIVERED");
+		pr(1, b, msg_color(m));
+	}
+	pr_words(3, 5, m->text, COLOR_TEXT);
+	pr(8, !sent ? "MENU REPLY  * DELETE" : m->state == OUT_LOST || m->state == OUT_REJ ? "MENU RESEND * DELETE" :
+	   "MENU WRITE  * DELETE", COLOR_DIM);
+	pr(9, "0 NEW      EXIT BACK", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_reply(Work *w)
@@ -2587,14 +2730,14 @@ static __attribute__((noinline)) void draw_reply(Work *w)
 	unsigned i;
 
 	clr("REPLY", link_name(w));
-	ps(ps(b, "TO "), w->msgs[w->msg_sel].from);
+	ps(ps(b, "TO "), w->msgs[w->msg_sel].call);
 	pr(0, b, COLOR_RX);
 	for (i = 0; i < REPLIES; i++) {
 		ps(ps(pi(b, (int)i + 1), " "), w->reply[i]);
 		pr((int)i + 2, b, COLOR_TEXT);
 	}
 	pr(7, "6 TYPE A TEXT", COLOR_NOTICE);
-	pr(9, "1-6 PICK    EXIT BACK", COLOR_DIM);
+	pr(9, "1-6 PICK   EXIT BACK", COLOR_DIM);
 }
 
 /* A text being typed (2.31): the firmware's keypad letters, as on an old phone. */
@@ -2628,7 +2771,7 @@ static __attribute__((noinline)) void draw_type(Work *w)
 	pr(6, "FOR THE NEXT LETTER", COLOR_DIM);
 	pr(7, "0 SPACE  F ABC/123", COLOR_DIM);
 	pr(8, "* ERASE  UP/DN SIGNS", COLOR_DIM);
-	pr(9, w->ty_what == TY_TEXT ? "MENU SEND EXIT CANCEL" : "MENU OK  EXIT CANCEL", COLOR_DIM);
+	pr(9, w->ty_what == TY_TEXT ? "MENU SEND  EXIT DROP" : "MENU OK    EXIT DROP", COLOR_DIM);
 }
 
 static void entry_text(const Work *w, char *o);
@@ -2645,7 +2788,7 @@ static void draw(Work *w, int force)
 		w->view_dirty = 1;
 	}
 	if (w->view != VIEW_MAIN) {
-		int aged = (w->view == VIEW_STA || w->view == VIEW_MSG || w->view == VIEW_ONE) &&
+		int aged = (w->view == VIEW_STA || w->view == VIEW_MSG || w->view == VIEW_ONE || w->view == VIEW_READ) &&
 			   (uint32_t)(gAppsUptimeMs - w->view_ms) >= 5000u;
 
 		if (force || w->view_drawn != w->view || w->view_dirty || aged) {
@@ -2659,6 +2802,8 @@ static void draw(Work *w, int force)
 				draw_stations(w);
 			else if (w->view == VIEW_ONE)
 				draw_one(w);
+			else if (w->view == VIEW_READ)
+				draw_read(w);
 			else if (w->view == VIEW_REPLY)
 				draw_reply(w);
 			else if (w->view == VIEW_TYPE)
@@ -2687,16 +2832,15 @@ static void draw(Work *w, int force)
 		}
 	}
 	line_put(lines[0], b);
-	o = ps(ps(ps(b, "RX "), TONE_TAG[w->rxtone]), w->rxtone < 2u ? "HZ" : "");   /* no room for it after a + */
+	o = ps(ps(ps(b, "RX"), TONE_TAG[w->rxtone]), w->rxtone < 2u ? "HZ" : "");   /* no room for it after a + */
 	if (w->bcn_mode)
 		ps(ps(o, " BCN"), BCN_TAG[w->bcn_mode & 3u]);
 	line_put(lines[1], b);
 	o = ps(b, "FILTER ");
-	if (w->test_on && w->mute) {               /* no room for its whole name */
-		*o++ = SET_TAG[w->rxset][0];
+	o = ps(o, SET_TAG[w->rxset]);
+	if (o + (w->test_on ? 5 : 0) + (w->mute ? 5 : 0) > b + 20) {   /* no room for its whole name */
+		o = b + 8;
 		*o = 0;
-	} else {
-		o = ps(o, SET_TAG[w->rxset]);
 	}
 	if (w->test_on)
 		o = ps(o, " TEST");
@@ -3255,6 +3399,60 @@ static int set_key(Work *w, KEY_Code_t k)
 	return 0;
 }
 
+static void sta_del(Work *w, unsigned at)
+{
+	unsigned i;
+
+	w->nsta--;
+	for (i = at; i < w->nsta; i++)
+		w->sta[i] = w->sta[i + 1u];
+	if (at >= w->nsta && at)
+		at--;
+	set_text(w->sta_sel, sizeof w->sta_sel, w->nsta ? w->sta[at].call : "");
+}
+
+/* Keys in the messages: the list, one of them, the replies to it. */
+static void msg_keys(Work *w, KEY_Code_t k, int dig, int up, int move)
+{
+	Msg *m = w->nmsg ? &w->msgs[w->msg_sel] : 0;
+
+	if (w->view == VIEW_REPLY) {
+		if (dig >= 1 && dig <= (int)REPLIES && w->own_call[0]) {
+			char to[10];
+
+			set_text(to, sizeof to, m->call);
+			out_send(w, to, w->reply[dig - 1]);
+			w->view = VIEW_MSG;
+		} else if (dig >= 1 && dig <= 6) {
+			w->view = VIEW_READ;
+			write_to(w, m->call);
+		} else if (k == KEY_EXIT || k == KEY_AB) {
+			w->view = VIEW_READ;
+		}
+		return;
+	}
+	if (k == KEY_EXIT || k == KEY_AB || dig == 6) {
+		w->view = w->view == VIEW_READ && dig != 6 ? VIEW_MSG : VIEW_MAIN;
+	} else if (dig == 0) {
+		write_to(w, "");
+	} else if (m && move) {
+		w->msg_sel = (uint8_t)((w->msg_sel + (up ? w->nmsg - 1u : 1u)) % w->nmsg);
+	} else if (m && k == KEY_STAR) {
+		msg_del(w, w->msg_sel);
+		w->view = VIEW_MSG;
+	} else if (m && k == KEY_MENU) {
+		if (w->view == VIEW_MSG) {
+			w->view = VIEW_READ;
+		} else if (m->kind != MSG_SENT) {
+			w->view = VIEW_REPLY;
+		} else if (m->state == OUT_LOST || m->state == OUT_REJ) {
+			out_start(w, m);
+		} else {
+			write_to(w, m->call);
+		}
+	}
+}
+
 /* Keys in the help, the stations and the messages. EXIT goes back one screen, not out of the app. */
 static void sub_key(Work *w, KEY_Code_t k)
 {
@@ -3262,21 +3460,8 @@ static void sub_key(Work *w, KEY_Code_t k)
 	unsigned i;
 
 	w->view_dirty = 1;
-	if (w->view == VIEW_REPLY) {
-		if (dig >= 1 && dig <= (int)REPLIES) {
-			if (w->own_call[0]) {
-				out_send(w, w->msgs[w->msg_sel].from, w->reply[dig - 1]);
-				w->view = VIEW_MSG;
-			} else {
-				w->view = VIEW_MSG;
-				write_to(w, "");
-			}
-		} else if (dig == 6) {
-			w->view = VIEW_MSG;
-			write_to(w, w->msgs[w->msg_sel].from);
-		} else if (k == KEY_EXIT || k == KEY_AB) {
-			w->view = VIEW_MSG;
-		}
+	if (w->view == VIEW_MSG || w->view == VIEW_READ || w->view == VIEW_REPLY) {
+		msg_keys(w, k, dig, up, move);
 		return;
 	}
 	if (k == KEY_EXIT || k == KEY_AB) {
@@ -3289,6 +3474,11 @@ static void sub_key(Work *w, KEY_Code_t k)
 		if (!w->nsta)
 			return;
 		i = sta_index(w);
+		if (k == KEY_STAR) {
+			sta_del(w, i);
+			w->view = VIEW_STA;
+			return;
+		}
 		if (move)
 			i = (i + (up ? w->nsta - 1u : 1u)) % w->nsta;
 		set_text(w->sta_sel, sizeof w->sta_sel, w->sta[i].call);
@@ -3296,15 +3486,6 @@ static void sub_key(Work *w, KEY_Code_t k)
 			w->view = VIEW_ONE;
 		else if (dig == 0)
 			write_to(w, w->sta[i].call);
-	} else if (w->view == VIEW_MSG) {
-		if (dig == 6)
-			w->view = VIEW_MAIN;
-		else if (dig == 0)
-			write_to(w, "");
-		else if (w->nmsg && move)
-			w->msg_sel = (uint8_t)((w->msg_sel + (up ? w->nmsg - 1u : 1u)) % w->nmsg);
-		else if (w->nmsg && k == KEY_MENU)
-			w->view = VIEW_REPLY;
 	}
 }
 

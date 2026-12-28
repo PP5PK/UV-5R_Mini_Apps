@@ -385,16 +385,16 @@ unsigned aprspos_line(const uint8_t *f, unsigned len, int own_known, int32_t own
 		unsigned dn = aprspos_dist_bearing(own_lat, own_lon, lat, lon, units, db);
 		unsigned i;
 
-		if (n + 1u < 21u) {
-			if (n + 1u + dn > 21u) {
-				/* Drop trailing " <DIR>" if call + distance + bearing exceeds 21 chars. */
+		if (n + 1u < 20u) {
+			if (n + 1u + dn > 20u) {
+				/* Drop trailing " <DIR>" if call + distance + bearing exceeds 20 chars. */
 				while (dn > 0u && db[dn - 1u] != ' ')
 					dn--;
 				if (dn > 0u)
 					dn--;
 			}
 			out[n++] = ' ';
-			for (i = 0; i < dn && n < 21u; i++)
+			for (i = 0; i < dn && n < 20u; i++)
 				out[n++] = db[i];
 			out[n] = 0;
 		}
@@ -672,6 +672,12 @@ static unsigned comment_at(const uint8_t *f, unsigned len)
 		return 0;
 	p += digit(f[p]) || f[p] == ' ' ? 19u : 13u;
 	return p <= len ? p : 0;
+}
+
+/* A report about the station itself or an object (position, status), not a message, an ack or telemetry (2.33). */
+int aprspos_report(const uint8_t *f, unsigned len)
+{
+	return comment_at(f, len) != 0u;
 }
 
 /* The text that goes with a position, status or object report (2.31), without course, speed, altitude and telemetry. */

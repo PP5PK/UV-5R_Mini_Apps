@@ -99,22 +99,30 @@ Stay on one frequency while it runs, with dual watch off. In the background, not
 
 ## Stations
 
-Key 4 lists the last eight stations heard. MENU opens the marked one: its coordinates, the distance and direction from the
-last position the phone sent, and the text it sends. A station whose packet comes from an IGate is listed under its own
-callsign, and the IGate too. If a station sent no text yet, the start of its last packet is shown.
+Key 4 lists the last eight stations that sent a position, a status or an object, with the distance and how long ago. Stations
+that only pass messages are not in it. MENU opens the marked one: its coordinates, the distance and direction from the last
+position the phone sent, and the text it sends. A station whose packet comes from an IGate is listed under its own callsign.
+`*` deletes the marked one, 0 writes to it.
 
 ## Messages
 
-Key 6 shows the last four messages for your callsign, also those that an IGate brings from the internet. A message for the
-call without SSID counts too. With none yet, the screen shows your callsign, how many messages for others were heard, and to
-whom the last one was.
+Key 6 lists the last eight messages, received and sent, with the other station's callsign and how long ago.
 
-- MENU answers the message on the screen: 1 to 5 send a quick reply, 6 types one.
-- 0 writes a new one: first the callsign, then the text, up to 60 characters. In the stations list, 0 writes to the marked
-  one.
-- A message is sent up to four times, until the other station acknowledges it. The screen shows `SENT 1/4`, `ACK FROM` or
-  `NO ACK`. Only the last message sent is followed, and it is given up when the app closes.
-- The radio acknowledges what it receives when no phone is connected, or when the phone uses another callsign.
+| In the list | What it is |
+| --- | --- |
+| `RADIO` or `PHONE` | received for the radio's callsign or for the phone's. `IN` if both use the same |
+| blue, then white | not read yet, read |
+| `SENT`, yellow | being sent: up to four times, until the other station acknowledges it |
+| `SENT`, green | delivered, the acknowledgement came |
+| `SENT`, orange | no acknowledgement after the last try. It may have arrived all the same |
+| `SENT`, red | refused by the other station |
+
+MENU opens the marked one. There, MENU answers a received message (1 to 5 send a quick reply, 6 types one) or sends one again
+that was not delivered. `*` deletes. 0 writes a new one: first the callsign, then the text, up to 60 characters.
+
+A message for the call without SSID counts as the radio's. The radio acknowledges what is for its own callsign, when no phone
+is connected or the phone uses another one. What is for the phone's callsign is left to the phone. The list is lost when the
+app closes. Messages written on the phone are not in it.
 
 ### Typing
 
