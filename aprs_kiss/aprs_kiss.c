@@ -120,7 +120,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.34"
+#define APP_VERSION "2.35"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -2220,17 +2220,22 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 	Print(r, t, c);
 }
 
-#define COLOR_MARK RGB565(0, 0, 180)         /* blue: the text on the bar of a marked line */
-
-/* A line of a list. The marked one is a bar in its color with blue text; the bar goes one pixel past the letters above
- * and below, and to both edges of the screen (2.34). */
+/* A line of a list. The marked one is a bar in a dark tone of its color with white text: on this screen a bright bar
+ * spreads over the thin letters, and white letters gain from the same (2.35). The bar goes one pixel past the letters
+ * above and below, and to both edges of the screen. */
 static __attribute__((noinline)) void pr_item(int r, const char *t, uint16_t c, int marked)
 {
 	uint8_t y = (uint8_t)(16 + 11 * r);
-	uint16_t bg = marked ? c : COLOR_BG;
+	uint16_t bg = COLOR_BG;
 
+	if (marked) {                              /* 7/16 of each part of the color; white and yellow are brighter: 5/16 */
+		unsigned red = c >> 11, green = c >> 5 & 63u, m = red > 27u && green > 53u ? 5u : 7u;
+
+		bg = (uint16_t)((red * m / 16u) << 11 | (green * m / 16u) << 5 | (c & 31u) * m / 16u);
+		c = COLOR_TEXT;
+	}
 	ST7735S_FillRect(0, (uint8_t)(y - 1u), LCD_WIDTH, 9, bg);
-	UI_PrintPadded(t, 2, y, marked ? COLOR_MARK : c, bg, 21);
+	UI_PrintPadded(t, 2, y, c, bg, 21);
 }
 
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
