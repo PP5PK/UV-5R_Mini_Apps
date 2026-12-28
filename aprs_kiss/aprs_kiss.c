@@ -16,8 +16,7 @@
  * 3 types a frequency: eight digits (14557000 = 145.57000 MHz), * deletes, MENU ends early, EXIT cancels (2.12).
  * UP / DOWN step through the presets, or by 2.5 kHz when the frequency was typed (2.13).
  * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
- * In the setup only (2.28): the receive tones, MUTE (2.30) and BT ADDR, which has a restart (drops the link and advertises
- * again) and the BLE
+ * In the setup only (2.28): the receive tones, MUTE (2.30), BT RESTART (drops the link and advertises again) and the BLE
  * advertising address (gBtRaw.addr, OpenUV 1.0.26+): PUBLIC (2, default), STATIC (1, static random), PRIVATE (0, rotating).
  * 4 lists the stations heard, MENU shows the text of one. 6 has the messages: MENU answers, 0 writes one, typed on the
  * keypad with the firmware's text entry. The setup's second page (A/B) has the callsign, the beacon's text and the quick
@@ -120,7 +119,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "2.37"
+#define APP_VERSION "2.38"
 #define APP_SYSTEM "1.0.26"
 #define APP_NEEDS "BT_Raw"
 #define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
@@ -2335,7 +2334,8 @@ static __attribute__((noinline)) void draw_help(Work *w)
  * MENU puts it in. EXIT drops the change, and leaves from the list.
  * 2.28: an open row has a screen of its own that says what it does. The options that end the connection are only here. */
 enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_TONES, SET_BEACON, SET_UNITS, SET_ADDR, SET_MUTE, SET_ROWS,
-       SET_CALL = SET_ROWS, SET_BTEXT, SET_REPLY, SET_ALL = SET_REPLY + REPLIES };   /* the second page: texts (2.31) */
+       SET_CALL = SET_ROWS, SET_BTEXT, SET_QUICK, SET_RESTART,      /* the second page (2.31, 2.38) */
+       SET_REPLY, SET_ALL = SET_REPLY + REPLIES };                  /* the quick replies: a screen of their own */
 
 static unsigned set_get(const Work *w, unsigned row)
 {
@@ -2356,7 +2356,7 @@ static unsigned set_get(const Work *w, unsigned row)
 /* How many options a row has, 0: it is a number. */
 static unsigned set_count(unsigned row)
 {
-	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 4, 2 };   /* one more of TONES: RX TEST, of ADDR: restart */
+	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 3, 2 };   /* one more of TONES: RX TEST */
 
 	return N[row];
 }
@@ -2380,7 +2380,7 @@ static void set_line(char *b, unsigned row, unsigned x, int typing)
 	case SET_TONES:  ps(ps(o, x == 2u || x == 3u ? "TONES  " : "TONES   "), x < RX_TONES ? TONE_TAG[x] : "RX TEST"); break;
 	case SET_BEACON: ps(ps(o, "BEACON  "), BCN_TAG[x & 3u]); break;
 	case SET_UNITS:  ps(ps(o, "UNITS   "), UNIT_TAG[x % 3u]); break;
-	case SET_ADDR:   ps(ps(o, x < 3u ? "BT ADDR " : "BT      "), x < 3u ? ADDR_TAG[2u - x] : "RESTART"); break;
+	case SET_ADDR:   ps(ps(o, "BT ADDR "), ADDR_TAG[2u - x % 3u]); break;
 	default:         ps(ps(o, "MUTE    "), x ? "ON" : "OFF"); break;
 	}
 }
@@ -2414,34 +2414,47 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		"UP/DN OR 1-4  5=TEST",
 		"1=OFF 2=10 3=15 4=30",
 		"1=KM 2=MI 3=NM",
-		"1PUB 2STA 3PRI 4REST",
+		"1=PUB 2=STAT 3=PRIV",
 		"1=OFF 2=ON",
 	};
 	unsigned r;
 	char b[48];
 
-	clr(w->set_row < SET_ROWS ? "SETUP" : "SETUP: TEXTS", link_name(w));
+	clr(w->set_row < SET_ROWS ? "SETUP(1/2)" : w->set_row < SET_REPLY ? "SETUP(2/2)" : "REPLIES",
+	    link_name(w));                     /* 10 characters leave room for the link's 4 */
+	if (w->set_row == SET_RESTART && w->ed_on) {
+		pr(0, "BT RESTART", COLOR_NOTICE);
+		for (r = 0; r < 4u; r++)
+			pr((int)r + 2, AGAIN[r], COLOR_FILTER);
+		pr(9, "MENU OK  EXIT CANCEL", COLOR_DIM);
+		return;
+	}
 	if (w->set_row >= SET_ROWS) {
-		for (r = SET_CALL; r < SET_ALL; r++) {
+		unsigned first = w->set_row < SET_REPLY ? SET_CALL : SET_REPLY, end = w->set_row < SET_REPLY ? SET_REPLY : SET_ALL;
+
+		for (r = first; r < end; r++) {
 			char line[22], *o = b;
 
 			*o++ = r == w->set_row ? '>' : ' ';
-			o = ps(pi(o, (int)(r - SET_CALL) + 1), " ");
+			o = ps(pi(o, (int)(r - first) + 1), " ");
 			if (r == SET_CALL)
-				ps(ps(o, "CALL   "), w->own_call[0] ? w->own_call : "NOT SET");
+				ps(ps(o, "CALL    "), w->own_call[0] ? w->own_call : "NOT SET");
 			else if (r == SET_BTEXT && !w->bcn_len)
-				ps(o, "BEACON NO POS.");
+				ps(o, "BEACON  NO POS.");
 			else if (r == SET_BTEXT)
-				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON "), 11);
+				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON  "), 10);
+			else if (r == SET_QUICK)
+				ps(o, "QUICK REPLIES");
+			else if (r == SET_RESTART)
+				ps(o, "BT RESTART");
 			else
 				ps(o, w->reply[r - SET_REPLY]);
 			upstr(b);
 			line_put(line, b);
-			pr((int)(r - SET_CALL), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+			pr((int)(r - first), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr(7, "3-7: QUICK REPLIES", COLOR_FILTER);
-		pr(8, "MENU/1-7 TYPE  0 DEF", COLOR_DIM);
-		pr(9, "A/B BACK  EXIT LEAVE", COLOR_DIM);
+		pr(8, "0 DEFAULT", COLOR_DIM);
+		pr(9, first == SET_CALL ? "1-4 OPEN    A/B PAGE" : "1-5 TYPE   EXIT BACK", COLOR_DIM);
 		return;
 	}
 	if (!w->ed_on) {
@@ -2450,14 +2463,13 @@ static __attribute__((noinline)) void draw_set(Work *w)
 			set_line(b + 1, r, set_get(w, r), 0);
 			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 		}
-		pr(9, "1-9 OPEN  A/B TEXTS", COLOR_DIM);
+		pr(9, "1-9 OPEN    A/B PAGE", COLOR_DIM);
 		return;
 	}
 	set_line(b, w->set_row, w->ed_val, w->ed_n != 0u);
 	pr(0, b, COLOR_NOTICE);
 	for (r = 0; r < 4u; r++)
-		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row == SET_ADDR && w->ed_val == 3u ? AGAIN[r] :
-		   w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
+		pr((int)r + 2, w->set_row == SET_TONES && w->ed_val == RX_TONES ? TEST[r] : w->set_row != SET_FILTER ? WHAT[w->set_row][r] : r < 2u ? FILT[w->ed_val % RX_SETS][r] : "", COLOR_FILTER);
 	if (w->ed_bad)
 		pr(6, "OUT OF RANGE", COLOR_TX);
 	else if (w->set_row == SET_BEACON && !w->bcn_len)
@@ -3254,12 +3266,6 @@ static int set_put(Work *w, unsigned row, unsigned v)
 	default:
 		if (v >= set_count(row))
 			return 0;
-		if (row == SET_ADDR && v == 3u) {
-			drop_link(w);
-			if (arm(w))
-				say(w, "WAITING FOR PHONE", 0);
-			return 1;
-		}
 		if (v == set_get(w, row))
 			return 1;
 		if (row == SET_TONES) {
@@ -3296,7 +3302,11 @@ static void set_open(Work *w, unsigned row)
 	if (row >= SET_ROWS) {
 		if (row == SET_CALL) {
 			type_start(w, TY_CALL, w->own_call);
-		} else if (row != SET_BTEXT) {
+		} else if (row == SET_QUICK) {
+			w->set_row = SET_REPLY;
+		} else if (row == SET_RESTART) {
+			w->ed_on = 1;              /* what it does, and MENU does it */
+		} else if (row >= SET_REPLY) {
 			type_start(w, TY_REPLY + row - SET_REPLY, w->reply[row - SET_REPLY]);
 		} else if (w->bcn_len) {
 			char b[BTEXT_MAX + 1u];
@@ -3344,6 +3354,8 @@ static void text_default(Work *w, unsigned row)
 		}
 	} else if (row == SET_BTEXT) {
 		w->bcn_own = 0;                    /* the text goes with the phone's next position */
+	} else if (row < SET_REPLY) {
+		return;
 	} else {
 		set_text(w->reply[row - SET_REPLY], REPLY_MAX + 1u, REPLY_DEF[row - SET_REPLY]);
 	}
@@ -3357,10 +3369,14 @@ static int set_key(Work *w, KEY_Code_t k)
 	int dig = key_digit(k), up = k == KEY_UP;
 
 	if (!w->ed_on) {
-		if (k == KEY_EXIT || k == KEY_STAR)
+		unsigned first = w->set_row >= SET_REPLY ? SET_REPLY : 0, n = first ? REPLIES : SET_REPLY;
+
+		if (k == KEY_STAR || (k == KEY_EXIT && !first))
 			return 1;
-		if (k == KEY_UP || k == KEY_DOWN)
-			w->set_row = (uint8_t)((w->set_row + (up ? SET_ALL - 1u : 1u)) % SET_ALL);
+		if (k == KEY_EXIT || (k == KEY_AB && first))
+			w->set_row = SET_QUICK;
+		else if (k == KEY_UP || k == KEY_DOWN)
+			w->set_row = (uint8_t)(first + (w->set_row - first + (up ? n - 1u : 1u)) % n);
 		else if (k == KEY_AB)
 			w->set_row = w->set_row < SET_ROWS ? SET_CALL : 0;
 		else if (k == KEY_MENU)
@@ -3371,8 +3387,18 @@ static int set_key(Work *w, KEY_Code_t k)
 			(void)set_put(w, w->set_row, DEF[w->set_row]);
 		else if (dig > 0 && w->set_row < SET_ROWS)
 			set_open(w, (unsigned)dig - 1u);
-		else if (dig > 0 && dig <= (int)(SET_ALL - SET_CALL))
-			set_open(w, SET_CALL + (unsigned)dig - 1u);
+		else if (dig > 0 && dig <= (int)(first ? REPLIES : SET_REPLY - SET_CALL))
+			set_open(w, (first ? first : SET_CALL) + (unsigned)dig - 1u);
+		return 0;
+	}
+	if (w->set_row == SET_RESTART) {
+		if (k == KEY_MENU) {
+			drop_link(w);
+			if (arm(w))
+				say(w, "WAITING FOR PHONE", 0);
+		}
+		if (k == KEY_MENU || k == KEY_EXIT)
+			w->ed_on = 0;
 		return 0;
 	}
 	w->ed_bad = 0;

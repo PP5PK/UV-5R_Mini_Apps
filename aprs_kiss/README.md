@@ -55,16 +55,17 @@ MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 on 
 | 5 TONES | 1 to 4: which tones to listen for. 5: RX TEST. See below |
 | 6 BEACON | off, 10, 15 or 30 minutes |
 | 7 UNITS | km, mi or nm |
-| 8 BT ADDR | public, static or private. 4: ends the connection and waits for the phone again |
+| 8 BT ADDR | public, static or private |
 | 9 MUTE | on: no sound on the APRS frequency, see below |
 
-A/B goes to the second page, the texts. MENU or the number opens one to type, 0 puts it back.
+A/B goes to the second page, and back.
 
-| Row | Text |
+| Row | What it is |
 | --- | --- |
 | 1 CALL | your callsign, such as `PP5PK-7`. By default it is the one the phone app sends with |
 | 2 BEACON | the text with the position, up to 43 characters. By default the phone's |
-| 3 to 7 | the five quick replies, up to 17 characters each |
+| 3 QUICK REPLIES | a list of the five, up to 17 characters each |
+| 4 BT RESTART | ends the connection and waits for the phone again, after MENU |
 
 A callsign or a text typed here is used in what the radio sends by itself. What the phone sends is not changed. The beacon
 still needs a position, so the phone has to send one once.
