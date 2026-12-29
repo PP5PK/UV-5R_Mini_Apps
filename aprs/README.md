@@ -100,8 +100,10 @@ The second one is the radio:
 APRS uses 1200 and 2200 Hz. The chip has no setting for that pair, only 1200/1800 and 1200/2400: with the four choices of TONES
 it decoded 27 of 255 transmissions on one radio, 11%, and none was clearly better.
 
-AUDIO decodes the tones themselves. **It has not been tried on a radio yet.** In simulations it decoded all packets of a strong
-signal, and about 80% when 10 samples are lost every 100 ms, as Bluetooth can make happen. So it hears best with BT off or on once.
+AUDIO decodes the tones themselves. **It has not been tried on a radio yet.** In simulations it decoded all of 300 strong packets,
+297 when 10 samples are lost every 100 ms, as Bluetooth can make happen, and 254 with a loss every 30 ms. So it hears best with
+BT off or on once. On the same recordings, [Dire Wolf](https://github.com/wb2osz/direwolf) with its bit fixing decoded 285, 241 and
+161; it was only the measure, none of its code is in here.
 The status screen shows how loud the last transmission was (LEVEL) and the part of the audio that was lost (LOST).
 
 The radio has one receiver, so it never hears two frequencies at once. Dual watch waits while the app is on the screen. In the

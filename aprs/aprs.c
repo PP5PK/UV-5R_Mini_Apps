@@ -49,7 +49,7 @@
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "0.3"
+#define APP_VERSION "0.4"
 #define APP_SYSTEM "1.0.27"
 #define APP_NEEDS "BT_Raw"
 
@@ -82,7 +82,7 @@
 #define DX_HOLD_MS  700u                     /* no drawing this long after the last flags (a packet is on) ... */
 #define DX_HOLD_MAX 5000u                    /* ... but never held longer than this */
 #define DX_HEARD    3u                       /* flag pairs in a row that count as a transmission heard */
-#define DOUBTS 16u                           /* doubtful levels kept a frame, for dx_mend_doubt() */
+#define DOUBTS 24u                           /* doubtful levels kept a frame, for dx_mend_doubt() */
 typedef struct {
 	uint8_t  lvl, ones, ok, pairs;
 	uint8_t  nd;

@@ -1,11 +1,11 @@
 {
   "name": "APRS",
   "title": "APRS",
-  "version": "0.3",
+  "version": "0.4",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone: the stations heard with distance and text, beacons and messages as they come, messages written on the keypad and repeated until acknowledged, auto beacon. The position is typed as coordinates or a grid locator, or comes from a phone over Bluetooth LE (APRSdroid); Bluetooth can be off. Transmits real AFSK tones on NRFB radios. By PP5PK, based on APRS KISS by @runestone74 from UV-5R-Mini-Apps.",
-  "news": "Works without a phone: type your position, Bluetooth only for the phone's GPS. No longer a TNC. New AUDIO input to receive better, for systems after 1.0.28",
+  "news": "The AUDIO input decodes weak and noisy packets much better (it needs a system after 1.0.28). 0.3: works without a phone, type your position",
   "system": "1.0.27",
   "sources": [
     "aprs.c",

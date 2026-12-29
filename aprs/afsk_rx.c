@@ -8,7 +8,12 @@ static const int16_t COS60[60] = {
 	1000, 995, 978, 951, 914, 866, 809, 743, 669, 588, 500, 407, 309, 208, 105, 0, -105, -208, -309, -407,
 	-500, -588, -669, -743, -809, -866, -914, -951, -978, -995, -1000, -995, -978, -951, -914, -866, -809, -743, -669, -588,
 	-500, -407, -309, -208, -105, 0, 105, 208, 309, 407, 500, 588, 669, 743, 809, 866, 914, 951, 978, 995 };
-static const uint8_t WEIGHT[AF_SL] = { 6, 11, 16, 28, 48 };   /* of the high tone, in 16ths */
+/* Half of the smoothing window, a half turn of a cosine, from its middle outwards. */
+static const uint8_t WINDOW[AF_TAPS / 2u] = { 127, 123, 115, 104, 90, 73, 54, 33, 11 };
+/* Of the high tone, in 64ths: 0.38 to 3 in equal steps of loudness. */
+static const uint8_t WEIGHT[AF_SL] = { 24, 33, 44, 59, 79, 106, 143, 192 };
+
+#define TURN 4294967295u                    /* of a bit clock */
 
 void af_init(Afrx *a)
 {
@@ -18,6 +23,11 @@ void af_init(Afrx *a)
 	for (i = 0; i < sizeof *a; i++)
 		p[i] = 0;
 }
+
+/* A bit is in doubt while lost samples are in the middle of the smoothing window. */
+#define LOST_FOR  19u
+#define LOST_FROM 5u
+#define LOST_TO   14u
 
 static int32_t mag(int32_t a, int32_t b)
 {
@@ -63,18 +73,18 @@ unsigned af_level(Afrx *a)
 /* One sample at 12 000 a second. */
 static void sample(Afrx *a, int32_t v, int lost)
 {
-	int32_t y, q[4], m, s;
-	unsigned k;
+	int32_t y, q[4], z[4], m, s;
+	unsigned k, i;
 
 	/* High-pass, about 500 Hz: hum, tones below the voice and the capture's own drift. A lost sample is a silent one, and the
 	 * filter goes on from where the audio comes back. */
 	if (lost) {
 		y = 0;
 		a->hy = 0;
-		a->lost_for = 11;
+		a->lost_for = LOST_FOR;
 	} else {
 		y = v - a->hx + a->hy - (a->hy >> 2);
-		if (a->lost_for == 11u)
+		if (a->lost_for == LOST_FOR)
 			y = 0;
 		if (a->lost_for)
 			a->lost_for--;
@@ -93,25 +103,43 @@ static void sample(Afrx *a, int32_t v, int lost)
 		a->i10 = 0;
 	if (++a->i60 == 60u)
 		a->i60 = 0;
-	for (k = 0; k < 4u; k++) {
-		a->s[k] += q[k] - a->p[k][a->at];
-		a->p[k][a->at] = (int16_t)q[k];
-	}
-	if (++a->at == 10u)
+	for (k = 0; k < 4u; k++)
+		a->p[k][a->at] = a->p[k][a->at + AF_TAPS] = (int16_t)q[k];
+	if (++a->at == AF_TAPS)
 		a->at = 0;
-	m = mag(a->s[0], a->s[1]) * 16;
-	s = mag(a->s[2], a->s[3]);
+	for (k = 0; k < 4u; k++) {
+		const int16_t *lo = &a->p[k][a->at + AF_TAPS / 2u - 1u], *hi = lo + 1;
+		int32_t sum = 0;
+
+		for (i = 0; i < AF_TAPS / 2u; i++)
+			sum += (*lo-- + *hi++) * WINDOW[i];
+		z[k] = sum >> 7;
+	}
+	m = mag(z[0], z[1]) * 64;
+	s = mag(z[2], z[3]);
 	for (k = 0; k < AF_SL; k++) {
-		int32_t sw = s * WEIGHT[k], d = m - sw, was = a->pll[k];
+		int32_t sw = s * WEIGHT[k], d = m - sw, size = d < 0 ? -d : d, pll = a->pll[k], t;
 		uint8_t l = d > 0;
 
-		a->pll[k] = (int32_t)((uint32_t)was + 429496730u);   /* a tenth of a turn */
-		if (was > 0 && a->pll[k] < 0)
-			put(a, k, (l ? AF_LEVEL : 0u) | (a->lost_for || (d < 0 ? -d : d) < (m + sw) / 4 ? AF_DOUBT : 0u));
+		t = (int32_t)((uint32_t)pll + TURN / 10u);
+		if (pll > 0 && t < 0)
+			put(a, k, (l ? AF_LEVEL : 0u) | ((a->lost_for >= LOST_FROM && a->lost_for <= LOST_TO) || size < (m + sw) / 4 ? AF_DOUBT : 0u));
 		if (l != a->lvl[k]) {
+			/* The clock should be at zero where they crossed, between the last sample and this one. Once it has been near
+			 * for a while, it is held more firmly. */
+			int32_t last = a->was[k] < 0 ? -a->was[k] : a->was[k];
+			int32_t since = (int32_t)(((uint32_t)size >> 8 << 8) / (((uint32_t)size >> 8) + ((uint32_t)last >> 8) + 1u)) * (int32_t)(TURN / 2560u);
+
+			t = (int32_t)((uint32_t)t - (uint32_t)since);
+			if (t < (int32_t)(TURN / 5u) && t > -(int32_t)(TURN / 5u))
+				a->lock[k] = (uint8_t)(a->lock[k] < 40u ? a->lock[k] + 2u : 40u);
+			else
+				a->lock[k] = (uint8_t)(a->lock[k] > 3u ? a->lock[k] - 3u : 0u);
+			t = (int32_t)((uint32_t)(t / 32 * (a->lock[k] > 16u ? 29 : 19)) + (uint32_t)since);
 			a->lvl[k] = l;
-			a->pll[k] -= a->pll[k] / 4;
 		}
+		a->pll[k] = t;
+		a->was[k] = d;
 	}
 }
 
