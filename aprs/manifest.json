@@ -1,24 +1,23 @@
 {
   "name": "APRS",
   "title": "APRS",
-  "version": "0.2",
+  "version": "0.3",
   "author": "@PP5PK",
-  "category": "Bluetooth",
-  "description": "APRS on the radio, with or without a phone: the stations heard with distance and text, beacons and messages as they come, messages written on the keypad and repeated until acknowledged, auto beacon. It is also a KISS TNC over Bluetooth LE for APRSdroid and other APRS apps; the phone sends the position once, the radio has no GPS. Transmits real AFSK tones on NRFB radios. By PP5PK, based on APRS KISS by @runestone74 from UV-5R-Mini-Apps.",
-  "news": "HEARD and RX TEST count each transmission once, unread messages say NEW, needs system 1.0.27",
+  "category": "Digital",
+  "description": "APRS on the radio alone: the stations heard with distance and text, beacons and messages as they come, messages written on the keypad and repeated until acknowledged, auto beacon. The position is typed as coordinates or a grid locator, or comes from a phone over Bluetooth LE (APRSdroid); Bluetooth can be off. Transmits real AFSK tones on NRFB radios. By PP5PK, based on APRS KISS by @runestone74 from UV-5R-Mini-Apps.",
+  "news": "Works without a phone: type your position, Bluetooth only for the phone's GPS. No longer a TNC. New AUDIO input to receive better, for systems after 1.0.28",
   "system": "1.0.27",
   "sources": [
     "aprs.c",
     "kiss.c",
     "gatt_kiss.c",
-    "fcache.c",
     "aprspos.c",
+    "afsk_rx.c",
     "kiss.h",
     "gatt_kiss.h",
-    "fcache.h",
-    "aprspos.h"
+    "aprspos.h",
+    "afsk_rx.h"
   ],
   "picture": "aprs.png",
-  "needs": "BT_Raw",
-  "warning": "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
+  "needs": "BT_Raw"
 }

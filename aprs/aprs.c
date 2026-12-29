@@ -1,111 +1,38 @@
-// APRS: stations, beacons and messages on the radio, and a KISS TNC over Bluetooth LE for an APRS app on the phone.
+// APRS on the radio alone: stations, beacons and messages. A phone can give the position over Bluetooth LE.
 /*
- *
- * By PP5PK, https://github.com/PP5PK/UV-5R_Mini_Apps. 0.1 goes on from his APRS KISS 2.40, which is based on APRS KISS 2.0
+ * By PP5PK, https://github.com/PP5PK/UV-5R_Mini_Apps. 0.1 went on from his APRS KISS 2.40, which is based on APRS KISS 2.0
  * by @runestone74, https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps. Versions from 1.0 to 2.41 in the comments are those of
  * APRS KISS; its 2.41 was never out and is 0.1 here.
  *
- * What the app does:
- * Heard AX.25 frames are sent to the phone as KISS over Bluetooth Low Energy.
- * KISS from the phone is transmitted by the radio, after the radio's own transmit checks.
- * The system firmware is not replaced. The app is installed like any other OpenUV app.
+ * 0.3: the radio works alone. It is not a TNC any more: what is heard does not go to the phone, and what the phone sends is
+ * never transmitted. Bluetooth is there for one thing, the phone's position, and can be off; the position can be typed as
+ * coordinates or as a grid locator. The app makes its own beacon from the callsign, the position, a symbol and a text.
  *
  * Using it on the radio:
  * MENU -> APPS -> APRS.
  * Keep MODULATION on FM. Set to this app, the system starts the app again a few seconds after EXIT.
- * 2 steps through the known APRS frequencies of the world.
- * 3 types a frequency: eight digits (14557000 = 145.57000 MHz), * deletes, MENU ends early, EXIT cancels (2.12).
- * UP / DOWN step through the presets, or by 2.5 kHz when the frequency was typed (2.13).
- * * opens the setup (a row by its number or UP / DOWN and MENU, the value stepped or typed, MENU puts it in): TX delay, persistence, slot time, receive filter, auto beacon, units, Bluetooth address (2.24). A/B explains the keys and the screen.
- * In the setup only (2.28): the receive tones, MUTE (2.30), BT RESTART (drops the link and advertises again) and the BLE
- * advertising address (gBtRaw.addr, OpenUV 1.0.26+): PUBLIC (2, default), STATIC (1, static random), PRIVATE (0, rotating).
- * 4 lists the stations heard, MENU shows the text of one. 6 has the messages: MENU answers, 0 writes one, typed on the
- * keypad with the firmware's text entry. The setup's second page (A/B) has the callsign, the beacon's text and the quick
- * replies (2.31).
- * RX TEST in the setup compares the receive tones by itself (2.29).
- * 7 shows the numbers that were on the main screen until 2.40, 0 there clears them. The main screen has the last stations;
- * a beacon or a message just heard has the whole screen for 8 or 20 s (2.41).
- * EXIT: with a phone connected, the auto beacon on or RX TEST running, the app goes on in the background (sending only on the frequency
- * it was left on); otherwise it closes. A message says which (2.13, 2.14).
+ * The keys are on the first page of the help (A/B). The setup (*) has two pages: the station (callsign, position, symbol, text,
+ * beacon, replies, units, Bluetooth) and the radio (input, tones, filter, mute, transmit timing, Bluetooth address).
+ * EXIT: with the auto beacon ready to send or RX TEST running, the app goes on in the background (sending only on the
+ * frequency it was left on); otherwise it closes. A message says which.
+ *
+ * Receive has two inputs (0.3):
+ * CHIP   the radio chip's own modem. It has no 1200/2200 Hz mode, only two that are near: 11 % of 255 transmissions decoded
+ *        on one NRFB V0.05. The channel is on the speaker.
+ * AUDIO  the receiver's audio, decoded here (afsk_rx.c). Needs the system's RX AUDIO input (after 1.0.28), without which the
+ *        chip goes on. The speaker is silent, as the input borrows the sound output; so it is used only with the app on
+ *        the screen, and in the background the chip takes over. Bluetooth makes the system lose samples: best with it off.
  *
  * The phone:
- * The radio shows up as UV5RKISS. The service is the same BLE KISS that aprs.fi uses.
- * Standard APRSdroid uses Classic Bluetooth SPP or TCP KISS rather than BLE KISS
- * directly (use a local BLE-to-TCP KISS bridge if connecting APRSdroid or ATAK).
- * A connected phone can key the transmitter when the radio's checks allow it.
- */
-/* The KISS TNC over Bluetooth LE:
- *
- * Radio to phone: a frame FSKRX_Poll accepts (FCS already removed) is wrapped as one KISS data
- * frame and notified on the RX characteristic. The phone concatenates notifications.
- * Phone to radio: a KISS data frame written to the TX characteristic is sent with send_afsk
- * after RADIO_TxRefusal and RADIO_StartTx, so the radio's own TX lock still applies. The FCS is
- * added here. The phone supplies the AX.25 header; this app does not insert a call sign.
- *
- * The service is the one aprs.fi documents (hessu/aprs-specs BLE-KISS-API):
+ * The radio shows up as UV5RKISS, with the BLE KISS service that aprs.fi documents (hessu/aprs-specs BLE-KISS-API):
  *   00000001-ba2a-46c9-ae49-01b0961f68bb  service
  *   00000002-ba2a-46c9-ae49-01b0961f68bb  TX, phone writes
- *   00000003-ba2a-46c9-ae49-01b0961f68bb  RX, phone subscribes
- * ATT MTU stays 23. The name in the advertising packet is UV5RKISS.
+ *   00000003-ba2a-46c9-ae49-01b0961f68bb  RX, phone subscribes (nothing is sent there since 0.3)
+ * so APRSdroid (na7q) gives the position by sending its beacon. Only the position is taken from that frame, and the
+ * callsign if none is set here. Pairing is rejected, so that it connects without the radio's passkey.
  *
- * KISS commands that stick: data, TX delay, persistence, slot time, full duplex.
- * TX tail is stored and shown. The firmware always ends a frame with 3 flags, and that call is
- * not something an app can change. SetHardware and Return are counted and ignored.
- *
- * A phone that connects can key the transmitter whenever the tuned channel passes the TX lock.
- * Pairing is rejected so aprs.fi can connect without the radio's passkey.
- *
- * Store and forward (1.1): while no client is subscribed, heard frames go into a 2 KB RAM ring
- * (fcache.c), oldest dropped when full, exact duplicates within 30 s dropped. When a client
- * subscribes they are notified oldest first. A client that writes KISS SetHardware "AGE" gets an
- * AGE frame (SetHardware, "AGE" + seconds) before each cached frame, so it can date them; other
- * clients just receive the frames. An AGE client also gets one SetHardware "END" frame once the
- * cache is empty, so a client with a short time budget (a watch background task) can disconnect. The ring lives in Work, on the FM heap, and is lost when the
- * mode ends or the radio is switched off.
- *
- * Telemetry (1.92): a client that writes SetHardware "TEL" gets battery and RSSI frames, at once and every 30 s
- * (kiss.h). Opt-in like AGE, so other clients never see them.
- *
- * Station and distance (1.93): line 5 shows the source callsign of the last heard frame and, when the
- * frame carries a position and the radio's own position is known, the distance ("N0CALL-7 22.1KM").
- * Own position is learned from a position report the connected client (the watch) transmits, and kept
- * in the app's storage together with the RX mode.
- *
- * Clean receive setup (1.93): enter(), also when the app is opened again from the background, sets FM, wide, no tones and no
- * PTT-ID, applies them and restarts the FSK receiver, as OpenUV's built-in APRS app does. The restart also
- * empties the modem's RX FIFO. Line 4 shows FSKRX_Stat(): syncs found, good frames, bad FCS.
- *
- * Distance units (1.94): 9 cycles the units of the distance on line 5: km (M/KM), mi (FT/MI), NM (FT/NM).
- * Line 5 is drawn again from the last heard frame, and the status line says UNITS KM, UNITS MI or UNITS NM.
- * The choice is kept in the app's storage with the RX mode and own position.
- *
- * Help screen (1.95): A/B switches between the status screen and a help screen with the keys. A/B or EXIT
- * returns to the status screen. Only the drawing changes; receiving, KISS and Bluetooth go on. The status
- * screen says "PRESS A/B FOR HELP" on its bottom row.
- *
- * Standalone APRS (1.97): compass bearing on line 5; key 1 sends the last learned position frame as a
- * manual beacon; key 4 opens the last 8 heard stations; key 6 opens the last 8 messages, for our
- * callsign with quick replies and automatic ACK while no BLE client is subscribed; key 5 cycles the
- * auto-beacon interval (OFF, 10M, 15M, 30M), also skipped while a BLE client is subscribed.
- */
-/* Known Limitations / Known Bugs (stock OpenUV 1.0.26 + BLE KISS):
- * 1. RX frame length (OpenUV firmware): FSKRX_Poll / AX25_RxBit hard-limits received frames to
- *    AX25_MIN_FRAME=18..AX25_MAX_FRAME=256 bytes including 2-byte FCS (16..254 bytes KISS payload).
- *    Incoming 15-byte AX.25 S/U control frames without digipeaters (SABM/UA/RR/DISC) and incoming
- *    frames > 254 bytes payload (e.g. long Enhanced Messaging / 256-byte info + path) are dropped by
- *    the firmware modem on RX, even though TX supports 15..330 bytes via send_afsk.
- * 2. TX queue depth: KISS_AIR_SLOTS = 4 frames. Bursts larger than 4 frames while transmitting at
- *    1200 bps drop excess frames (counted in D).
- * 3. BLE ATT MTU = 23: single 27-byte Link Layer ACL packet per PDU (max 20 KISS bytes per write or
- *    notification); clients stream-reassemble across packets. No L2CAP TX fragmentation.
- * 4. No CAT / frequency control over BLE KISS: clients like Radio Messenger cannot auto-switch
- *    between APRS and Enhanced frequencies; tune manually on the radio (keys 2/3 or UP/DOWN).
- * 5. Fixed TX tail: KISS TXTAIL is stored and displayed, but send_afsk always sends 3 post-flags
- *    (~20 ms at 1200 bps) and blocks the main loop for the full transmit duration.
- * 6. Half-duplex 1200 bps Bell 202 AFSK only: KISS Full Duplex skips CSMA but the BK4819 cannot
- *    receive while transmitting; no 9600 bps G3RUH or FX.25 FEC.
- * 7. No BLE pairing / encryption: SMP pairing is rejected so iOS/Android/watch KISS clients connect
- *    without a passkey; any connected client can key PTT when radio TX checks pass.
+ * Known limits: ATT MTU 23, one 27-byte packet per PDU; transmitting blocks the main loop for its duration; half duplex, 1200
+ * bits/s only, no FX.25.
  */
 #include "app/userapp.h"
 #include "bt/bt.h"
@@ -117,14 +44,14 @@
 #include "ui/textentry.h"
 #include "kiss.h"
 #include "gatt_kiss.h"
-#include "fcache.h"
+#include "afsk_rx.h"
+#include "driver/wire.h"
 
 #define APP_MODE 1
 #define APP_BT 1
-#define APP_VERSION "0.2"
+#define APP_VERSION "0.3"
 #define APP_SYSTEM "1.0.27"
 #define APP_NEEDS "BT_Raw"
-#define APP_WARN "A connected BLE client can key the transmitter on the current frequency when the radio's own TX checks allow it."
 
 #define RING 1024u
 
@@ -155,16 +82,14 @@
 #define DX_HOLD_MS  700u                     /* no drawing this long after the last flags (a packet is on) ... */
 #define DX_HOLD_MAX 5000u                    /* ... but never held longer than this */
 #define DX_HEARD    3u                       /* flag pairs in a row that count as a transmission heard */
+#define DOUBTS 16u                           /* doubtful levels kept a frame, for dx_mend_doubt() */
 typedef struct {
 	uint8_t  lvl, ones, ok, pairs;
+	uint8_t  nd;
+	uint16_t doubt[DOUBTS];              /* the bits they belong to */
 	uint16_t nb;                         /* bits collected since the last flag */
 	uint8_t  buf[DX_MAX];
 } Dx;
-/* After a client subscribes, cached frames wait this long for a SetHardware "AGE" request before they
- * are sent without AGE frames. A client that writes "AGE" before it subscribes gets them at once. */
-#define CACHE_HOLD_MS 1500u
-/* A client that asked for TEL frames gets one this often (kiss.h). */
-#define TEL_EVERY_MS 30000u
 #define MODE_KEY 0x41504B31u
 #define BYE_MS   5000u                   /* the message on EXIT stays this long; EXIT again skips it */
 #define STEP_TYPED 250u                  /* UP / DOWN beside a typed frequency: 2.5 kHz */
@@ -207,16 +132,18 @@ static int preset_of(uint32_t hz)
 }
 
 enum { RK_ACL = 1, RK_UP = 2, RK_DOWN = 3 };
-enum { BYE_STAY = 1, BYE_CLOSE = 2, BYE_BEACON = 3, BYE_TEST = 4 };
+enum { BYE_CLOSE = 1, BYE_BEACON, BYE_TEST };
+enum { IN_CHIP, IN_AUDIO };                  /* the receive input (0.3) */
+enum { POS_NONE, POS_PHONE, POS_TYPED };     /* where the own position is from */
+enum { BLE_OFF, BLE_ON, BLE_ONCE };          /* BLE_ONCE: off when the phone has given a position */
 enum { VIEW_MAIN = 0, VIEW_HELP = 1, VIEW_STA = 2, VIEW_MSG = 3, VIEW_SET = 4, VIEW_TEST = 5,
        VIEW_ONE = 6, VIEW_REPLY = 7, VIEW_TYPE = 8, VIEW_READ = 9,
-       VIEW_STATUS = 10, VIEW_POP = 11 };   /* the numbers, and what was just heard (2.41) */
+       VIEW_STATUS = 10, VIEW_POP = 11, VIEW_POS = 12 };   /* the numbers, and what was just heard (2.41) */
 #define POP_BEACON 8000u                 /* a beacon stays on the whole screen this long, */
 #define POP_MSG    20000u                /* a message this long */
 #define POP_AGAIN  300000u               /* and the same station not again before this */   /* one station, the replies, a text being typed (2.31), one message */
-enum { TY_TO, TY_TEXT, TY_CALL, TY_BCN, TY_REPLY };   /* what is typed; TY_REPLY + 0 to 4 a quick reply */
+enum { TY_TO, TY_TEXT, TY_CALL, TY_BCN, TY_GRID, TY_REPLY };   /* what is typed; TY_REPLY + 0 to 4 a quick reply */
 enum { OUT_NONE, OUT_WAIT, OUT_ACK, OUT_REJ, OUT_LOST };
-#define BCN_MAX 128u
 #define STA_MAX 8u
 #define MSG_MAX 8u
 #define TEXT_MAX  60u                    /* a message typed here; APRS takes 67 */
@@ -236,7 +163,7 @@ typedef struct {
 } Station;
 
 /* A message, received or sent from here, newest first (2.33: one list). */
-enum { MSG_RADIO, MSG_PHONE, MSG_SENT };       /* for the radio's callsign, for the phone's if it has another, sent */
+enum { MSG_IN, MSG_SENT };
 typedef struct {
 	char     call[10];                 /* the other station */
 	char     to[10];                   /* received: the callsign it was for */
@@ -265,27 +192,29 @@ typedef struct {
 	uint8_t  pend[27];
 	uint8_t  pend_n;
 	uint16_t pend_cid;
-	uint8_t  ob[768];
-	uint16_t ob_n;
-	uint8_t  enc[KISS_ENCODE_MAX];
-	uint8_t  scratch[KISS_AIR_MAX];    /* shared off-stack frame buffer for pump_cache() and try_tx() */
+	uint8_t  scratch[KISS_AIR_MAX];    /* shared off-stack frame buffer */
 	char     last[22];
 	char     why[22];
-	uint16_t nrx, ntx, ndeny, nmiss;
+	uint16_t nrx, ntx, ndeny;
 	uint32_t csma_next, csma_start, tx_ms;
 	char     shown[9][22];
 	char     shown_right[8];
-	FCache   cache;                    /* heard while no client was subscribed (fcache.h) */
-	uint32_t sub_ms;                   /* when the client subscribed */
-	uint8_t  sub_seen;
-	uint8_t  end_sent;                 /* the END frame went to this AGE client */
-	uint16_t nfwd;                     /* cached frames handed to a client */
 	uint8_t  addrmode;                 /* gBtRaw.addr: 0 private, 1 static random, 2 public (static-addr branch) */
-	uint16_t rssi_last;                /* raw RSSI right after the last frame was heard, 0 none yet (1.92) */
-	uint32_t rssi_ms;                  /* when that was */
-	uint32_t tel_ms;                   /* when the last TEL frame was queued */
-	uint16_t ntel;                     /* TEL frames queued */
-	uint8_t  own_known;                /* own position known (1.93) */
+	uint8_t  own_known;                /* own position: a POS_ value, 0 none */
+	uint32_t pos_ms;                   /* when the phone gave it, 0 not since the app opened */
+	uint8_t  icon;                     /* the symbol, an ICONS number */
+	uint8_t  ble, ble_done;            /* a BLE_ value; BLE_ONCE has had its position */
+	uint32_t ble_ms;                   /* when that was */
+	uint8_t  gps;                      /* the phone connected now has given a position */
+	uint8_t  rxin, audio;              /* the input chosen, an IN_ value; the audio input runs now */
+	uint8_t  au_fail;                  /* it did not start: the chip until it is chosen again */
+	uint8_t  own47;                    /* the receive audio is held open */
+	uint8_t  au_level;                 /* how loud the last transmission, in converter steps / 4 */
+	uint32_t au_ms;
+	Afrx     af;
+	uint8_t  pe_fmt, pe_fld, pe_bad;   /* coordinates being typed: 0 decimal, 1 minutes; latitude, longitude */
+	uint8_t  pe_n[2], pe_neg[2];
+	char     pe[2][8];
 	int32_t  own_lat, own_lon;          /* own position, hundredths of a minute */
 	uint8_t  own_dirty;                /* own position, RX mode or units not saved yet */
 	uint8_t  units;                    /* distance units: 0 km, 1 mi, 2 NM (1.94) */
@@ -302,9 +231,7 @@ typedef struct {
 	uint8_t  view_drawn;               /* which view is currently on screen */
 	uint8_t  view_dirty;               /* redraw active sub-view */
 	uint32_t view_ms;                  /* last time a sub-view was drawn */
-	char     own_call[10];             /* learned from transmitted AX.25 frames (1.97) */
-	uint8_t  bcn_frame[BCN_MAX];       /* last transmitted position frame, without FCS */
-	uint8_t  bcn_len;                  /* length of bcn_frame, 0 none yet */
+	char     own_call[10];
 	uint8_t  bcn_mode;                 /* auto-beacon: 0 OFF, 1 10M, 2 15M, 3 30M */
 	uint32_t bcn_ms;                   /* last auto-beacon timestamp */
 	uint32_t ack_ms;                   /* last auto-ACK timestamp */
@@ -315,8 +242,6 @@ typedef struct {
 	uint16_t nother;                   /* messages heard for other calls, and the last of those (2.31) */
 	char     other[10];
 	uint8_t  msg_sel;                  /* selected message in VIEW_MSG */
-	char     phone_call[10];           /* the callsign the phone sends with */
-	uint8_t  call_own, bcn_own;        /* the callsign, the beacon's text were typed here (2.31) */
 	char     bcn_text[BTEXT_MAX + 1u];
 	char     reply[REPLIES][REPLY_MAX + 1u];
 	char     sta_sel[10];              /* the station marked */
@@ -325,7 +250,7 @@ typedef struct {
 	char     out_new[10];              /* to whom the text being typed goes */
 	char     ty[TEXT_MAX + 1u];
 	uint8_t  ty_what, ty_from, ty_bad;
-	Dx       dx[2];                    /* the two sample streams (2.10) */
+	Dx       dx[AF_SL];                /* the chip's two sample streams (2.10), or the slicers of the audio (0.3) */
 	uint8_t  dx_ph;                    /* which stream the next sample goes to */
 	uint8_t  pop_msg, pop_w;           /* on the whole screen now: a message or a beacon; the width of its bar */
 	uint32_t pop_ms;
@@ -341,8 +266,8 @@ typedef struct {
 	uint32_t dx_win, dx_quiet;         /* window start, last carrier */
 	uint32_t dx_flag_ms, dx_on_ms;     /* last flag pair; start of the transmission it belongs to */
 	uint8_t  dx_on;                    /* this transmission is counted in nheard */
-	uint16_t nheard[RX_KINDS];         /* transmissions with AX.25 flags heard, decoded or not, by rx_kind() */
-	uint16_t nok[RX_KINDS];            /* packets decoded, by rx_kind() */
+	uint16_t nheard[RX_KINDS + 1u];    /* transmissions with AX.25 flags heard, decoded or not, by rx_kind() */
+	uint16_t nok[RX_KINDS + 1u];              /* packets decoded, by rx_kind() */
 	uint16_t keep2b;                   /* REG_2B as the firmware had it */
 	uint8_t  own2b;                    /* it is changed now */
 	uint8_t  rxset;                    /* the filter: 0 A to 3 D */
@@ -439,9 +364,9 @@ static char *put_freq(char *o, uint32_t f)
 static __attribute__((noinline)) void clr(const char *l, const char *r)
 {
 	Clear(l, r);
-	/* The link state (link_name) in a color of its own: LIVE green, LINK light blue, WAIT orange, NO BT red. */
+	/* The link state (link_name) in a color of its own: GPS green, LINK light blue, WAIT orange, NO BT red. */
 	if (r[0])
-		UI_TitleRight(r, r[0] == 'N' ? COLOR_TX : r[0] == 'W' ? COLOR_WAIT : r[2] == 'V' ? COLOR_RX : COLOR_INFO);
+		UI_TitleRight(r, r[0] == 'N' ? COLOR_TX : r[0] == 'W' ? COLOR_WAIT : r[0] == 'G' ? COLOR_RX : COLOR_INFO);
 }
 
 static void set_text(char *dst, unsigned cap, const char *src)
@@ -593,15 +518,22 @@ static bool on_evt(const uint8_t *p, uint16_t n)
 	return false;
 }
 
+/* The phone's side needs Bluetooth now. */
+static int ble_wanted(const Work *w)
+{
+	return w->ble == BLE_ON || (w->ble == BLE_ONCE && !w->ble_done);
+}
+
+/* The top right: nothing with Bluetooth off, else how far the phone is. */
 static const char *link_name(const Work *w)
 {
+	if (!ble_wanted(w) && !w->bt_ok)
+		return "";
 	if (!w->bt_ok)
 		return "NO BT";
-	if (w->up && w->gatt.cccd)
-		return "LIVE";
-	if (w->up)
-		return "LINK";
-	return "WAIT";
+	if (!w->up)
+		return "WAIT";
+	return w->gps ? "GPS" : "LINK";
 }
 
 static int room(Work *w)
@@ -663,12 +595,44 @@ static int flush_pend(Work *w)
 	return 1;
 }
 
+/* A frame of the phone's APRS app: only its position is used, and its callsign if there is none here yet. It is not sent. */
+static void phone_frame(void *user, const uint8_t *frame, unsigned n)
+{
+	Work *w = user;
+	int32_t lat, lon;
+	char call[10];
+
+	if (!aprspos_position(frame, n, &lat, &lon)) {
+		say(w, "PHONE TX IS NOT USED", 1);
+		return;
+	}
+	if (!w->own_call[0] && aprspos_source(frame, n, call)) {
+		set_text(w->own_call, sizeof w->own_call, call);
+		w->own_dirty = 1;
+	}
+	/* Kept when it moved, not each time: the storage wears out. */
+	if (w->own_known != POS_PHONE || aprspos_distance_m(w->own_lat, w->own_lon, lat, lon) >= 200u)
+		w->own_dirty = 1;
+	if (!w->gps)
+		say(w, "POSITION FROM PHONE", 0);
+	w->own_lat = lat;
+	w->own_lon = lon;
+	w->own_known = POS_PHONE;
+	w->pos_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	w->gps = 1;
+	w->view_dirty = 1;
+	if (w->ble == BLE_ONCE && !w->ble_done) {
+		w->ble_done = 1;
+		w->ble_ms = gAppsUptimeMs;
+	}
+}
+
 static void on_phone(void *user, const uint8_t *p, unsigned n)
 {
 	Work *w = user;
 
 	if (w && n)
-		kiss_write(&w->kiss, p, n);
+		kiss_write(&w->kiss, p, n, phone_frame, w);
 }
 
 static void l2_in(Work *w, const uint8_t *f, unsigned n)
@@ -774,15 +738,10 @@ static void link_up(Work *w, uint16_t handle, uint8_t role)
 	w->sent = w->done = w->slack = 0;
 	w->l2n = 0;
 	w->pend_n = 0;
-	w->ob_n = 0;
+	w->gps = 0;
 	w->gatt.cccd = 0;
 	w->gatt.mtu = KISS_ATT_MTU;
 	kiss_parser_reset(&w->kiss);
-	w->kiss.age = 0;                       /* each client asks for AGE frames itself */
-	w->kiss.tel = 0;                       /* and for TEL frames */
-	w->kiss.tel_ask = 0;
-	w->sub_seen = 0;
-	w->end_sent = 0;
 	w->up = 1;
 	gBtRaw.links = 1;
 	w->tx_ms = gAppsUptimeMs;
@@ -821,28 +780,6 @@ static void pump_in(Work *w)
 	}
 }
 
-static void pump_out(Work *w)
-{
-	while (w->up && w->gatt.cccd && w->ob_n && !w->pend_n && room(w)) {
-		uint8_t att[23];
-		unsigned pn = kiss_gatt_notify(w->ob, w->ob_n, att, sizeof att);
-		unsigned took;
-
-		if (pn < 4u || pn - 3u > w->ob_n || !send_l2(w, 4, att, pn))
-			break;
-		took = pn - 3u;
-		{
-			unsigned i, left = w->ob_n - took;
-
-			for (i = 0; i < left; i++)
-				w->ob[i] = w->ob[took + i];
-			w->ob_n = (uint16_t)left;
-		}
-	}
-}
-
-static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_msg);
-
 static __attribute__((noinline)) int queue_tx(Work *w, const uint8_t *frame, unsigned n, const char *ok_msg)
 {
 	if (!kiss_queue(&w->kiss, frame, n)) {
@@ -854,8 +791,8 @@ static __attribute__((noinline)) int queue_tx(Work *w, const uint8_t *frame, uns
 	return 1;
 }
 
-/* 1.98: frames this app builds itself (beacon, auto-ACK, quick reply) join the KISS TX queue, so they
- * wait for a clear channel and use the KISS persistence and slot time like frames from the phone. */
+/* Beacons, acknowledgements and messages wait in a queue for a clear channel, with the persistence and slot time of the
+ * setup (1.98). */
 static __attribute__((noinline)) int tx_ui(Work *w, const uint8_t *info, unsigned ilen, const char *ok_msg)
 {
 	uint8_t txf[128];
@@ -880,7 +817,7 @@ static void pop_show(Work *w, int msg)
 
 static int is_mine(const Work *w, const char *call)
 {
-	return same(call, w->own_call) || same(call, w->phone_call);
+	return same(call, w->own_call);
 }
 
 static __attribute__((noinline)) void record_station(Work *w, const uint8_t *frame, unsigned len)
@@ -941,17 +878,9 @@ static __attribute__((noinline)) void record_station(Work *w, const uint8_t *fra
 		w->view_dirty = 1;
 }
 
-/* The phone sends with another callsign than the radio. */
-static int two_calls(const Work *w)
-{
-	return w->own_call[0] && w->phone_call[0] && !same(w->own_call, w->phone_call);
-}
-
 static __attribute__((noinline)) void msg_ack(Work *w, const char *from, const char *msgno)
 {
-	/* Auto-ACK only when no BLE client is subscribed, or it has another callsign, so we do not collide with the watch. */
-	if (msgno[0] && (!(w->up && w->gatt.cccd) || two_calls(w)) &&
-	    (uint32_t)(gAppsUptimeMs - w->ack_ms) >= 3000u) {
+	if (msgno[0] && (uint32_t)(gAppsUptimeMs - w->ack_ms) >= 3000u) {
 		uint8_t info[24];
 		unsigned ilen = aprspos_build_ack_info(from, msgno, info, sizeof info);
 
@@ -1025,7 +954,7 @@ static void out_start(Work *w, Msg *m)
 	char *o = m->msgno;
 
 	w->out_no = (uint16_t)((w->out_no + 1u) % 1000u);
-	*o++ = 'K';                                /* not a number the phone app would use */
+	*o++ = 'K';                                /* not a number another app with this callsign would use */
 	*o++ = (char)('0' + w->out_no / 100u);
 	*o++ = (char)('0' + w->out_no / 10u % 10u);
 	*o++ = (char)('0' + w->out_no % 10u);
@@ -1091,7 +1020,7 @@ static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, 
 		out_acked(w, from, msgno, text[0] == 'A');
 	if (kind != 1)
 		return;
-	if (!own && !(two_calls(w) && aprspos_call_match(to, w->phone_call))) {
+	if (!own) {
 		w->nother++;
 		set_text(w->other, sizeof w->other, to);
 		if (w->view == VIEW_MSG)
@@ -1109,7 +1038,7 @@ static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, 
 	if (i == w->nmsg) {
 		char b[24];
 
-		m = msg_add(w, own ? MSG_RADIO : MSG_PHONE, from, text);
+		m = msg_add(w, MSG_IN, from, text);
 		set_text(m->to, sizeof m->to, to);
 		set_text(m->msgno, sizeof m->msgno, msgno);
 		m->unread = 1;
@@ -1122,23 +1051,17 @@ static __attribute__((noinline)) void handle_msg(Work *w, const uint8_t *frame, 
 		w->news = w->behind;
 		APP_Notify();                      /* the screen's light, the green LED, and in the background the envelope */
 	}
-	if (own)                                   /* one for the phone's callsign is the phone's to acknowledge */
-		msg_ack(w, from, msgno);
+	msg_ack(w, from, msgno);
 }
 
 static void heard(Work *w, const uint8_t *frame, unsigned len)
 {
 	char text[80];
-	unsigned n, in;
+	unsigned in;
 	const uint8_t *f = frame;              /* what the screens show */
 	unsigned flen = len;
 
 	w->nrx++;
-	/* The carrier is normally still there right after the frame: its level is the frame's signal strength. */
-	w->rssi_last = RADIO_Rssi();
-	if (!w->rssi_last)
-		w->rssi_last = 1;
-	w->rssi_ms = gAppsUptimeMs;
 	/* Line 5: source callsign and distance. A frame without a valid source keeps the old TNC2 text. */
 	record_station(w, frame, len);
 	/* From an IGate: the station whose packet it carries is the one to show (2.32). */
@@ -1161,101 +1084,13 @@ static void heard(Work *w, const uint8_t *frame, unsigned len)
 	handle_msg(w, frame, len);
 	if (s_mode)
 		APP_ModeSay(w->last, COLOR_RX);
-	/* Nobody subscribed, or older frames are still waiting: keep it, so the order stays as heard. */
-	if (!w->up || !w->gatt.cccd || w->cache.count) {
-		fcache_put(&w->cache, frame, len, gAppsUptimeMs);
-		return;
-	}
-	n = kiss_encode(frame, len, w->enc, sizeof w->enc);
-	if (!n || (unsigned)w->ob_n + n > sizeof w->ob) {
-		w->nmiss++;
-		return;
-	}
-	memcpy(w->ob + w->ob_n, w->enc, n);
-	w->ob_n = (uint16_t)(w->ob_n + n);
-}
-
-/* Hand cached frames to a subscribed client, oldest first, as far as the outgoing buffer has room.
- * A client that asked for AGE frames gets one before each cached frame (kiss.h). */
-static void pump_cache(Work *w)
-{
-	uint8_t age[KISS_AGE_LEN * 2u + 3u];
-
-	if (!w->up || !w->gatt.cccd) {
-		w->sub_seen = 0;
-		return;
-	}
-	if (!w->sub_seen) {
-		w->sub_seen = 1;
-		w->sub_ms = gAppsUptimeMs;
-	}
-	if (!w->cache.count) {
-		/* An AGE client is told once per subscription that the cache is empty, so it can disconnect. */
-		if (w->kiss.age && !w->end_sent) {
-			unsigned an = kiss_encode_end(age, sizeof age);
-
-			if (an && (unsigned)w->ob_n + an <= sizeof w->ob) {
-				memcpy(w->ob + w->ob_n, age, an);
-				w->ob_n = (uint16_t)(w->ob_n + an);
-				w->end_sent = 1;
-			}
-		}
-		return;
-	}
-	if (!w->kiss.age && (uint32_t)(gAppsUptimeMs - w->sub_ms) < CACHE_HOLD_MS)
-		return;
-	while (w->cache.count) {
-		uint32_t t = 0;
-		unsigned n = fcache_peek(&w->cache, w->scratch, KISS_PAYLOAD_MAX, &t), an = 0, en;
-
-		if (!n)
-			continue;                  /* too long: fcache_peek dropped it */
-		en = kiss_encode(w->scratch, n, w->enc, sizeof w->enc);
-		if (!en) {
-			fcache_pop(&w->cache);
-			continue;
-		}
-		if (w->kiss.age)
-			an = kiss_encode_age((uint32_t)(gAppsUptimeMs - t) / 1000u, age, sizeof age);
-		if ((unsigned)w->ob_n + an + en > sizeof w->ob)
-			break;                     /* the rest goes as notifications drain the buffer */
-		memcpy(w->ob + w->ob_n, age, an);
-		w->ob_n = (uint16_t)(w->ob_n + an);
-		memcpy(w->ob + w->ob_n, w->enc, en);
-		w->ob_n = (uint16_t)(w->ob_n + en);
-		fcache_pop(&w->cache);
-		w->nfwd++;
-	}
-}
-
-/* Battery and RSSI for a client that asked for TEL frames: at once after the request, then every TEL_EVERY_MS. */
-static void pump_tel(Work *w)
-{
-	uint8_t t[KISS_TEL_LEN * 2u + 3u];
-	uint32_t last_s = 65535u;
-	unsigned n;
-
-	if (!w->up || !w->gatt.cccd || !w->kiss.tel)
-		return;
-	if (!w->kiss.tel_ask && (uint32_t)(gAppsUptimeMs - w->tel_ms) < TEL_EVERY_MS)
-		return;
-	if (w->rssi_last)
-		last_s = (uint32_t)(gAppsUptimeMs - w->rssi_ms) / 1000u;
-	n = kiss_encode_tel(BATTERY_Millivolts(), BATTERY_Percent(), RADIO_Rssi(), w->rssi_last, last_s, t, sizeof t);
-	if (!n || (unsigned)w->ob_n + n > sizeof w->ob)
-		return;                            /* the buffer is full: try again on the next pass */
-	memcpy(w->ob + w->ob_n, t, n);
-	w->ob_n = (uint16_t)(w->ob_n + n);
-	w->tel_ms = gAppsUptimeMs;
-	w->kiss.tel_ask = 0;
-	w->ntel++;
 }
 
 static void dx_reset(Work *w)
 {
 	unsigned i;
 
-	for (i = 0; i < 2u; i++) {
+	for (i = 0; i < AF_SL; i++) {
 		w->dx[i].ones = 0;
 		w->dx[i].ok = 0;
 		w->dx[i].pairs = 0;
@@ -1278,18 +1113,20 @@ static const char     TONE_TAG[RX_TONES][12] = { "1200/1800", "1200/2400", "1200
 
 static unsigned rx_kind(const Work *w)
 {
-	return w->rxset + RX_SETS * w->rxtone;
+	return w->audio ? RX_KINDS : w->rxset + RX_SETS * w->rxtone;
 }
 
 static void rx_filters(Work *w, int on)
 {
-	if (on && w->rxset) {
+	uint16_t off = w->audio ? 0x0700u : SET_2B[w->rxset];   /* the audio input decodes best without any (0.3) */
+
+	if (on && off) {
 		uint16_t now = BK4819_ReadRegister(0x2Bu), want;
 
 		if (!w->own2b)
 			w->keep2b = now;
 		w->own2b = 1;
-		want = (uint16_t)((w->keep2b & ~0x0700u) | SET_2B[w->rxset]);
+		want = (uint16_t)((w->keep2b & ~0x0700u) | off);
 		if (now != want)
 			BK4819_WriteRegister(0x2Bu, want);
 	} else if (w->own2b) {
@@ -1298,11 +1135,82 @@ static void rx_filters(Work *w, int on)
 	}
 }
 
+/* The receiver's audio as samples (0.3). It is the system's RX AUDIO feature, new after 1.0.28: declared here, as an app built
+ * for 1.0.27 does not find it in the system's headers. */
+#define RXA_FEATURE 0xD519u
+typedef struct {
+	uint16_t size, rev;
+	bool (*start)(WireTap_t tap);
+	bool (*internal)(void);
+} RxaFeature_t;
+
+static const RxaFeature_t *rxa(void)
+{
+	const RxaFeature_t *f = (const RxaFeature_t *)SYS_Feature(RXA_FEATURE, 1);
+
+	return f && f->size >= sizeof *f && f->start ? f : 0;
+}
+
+/* In the capture's interrupt, 32 samples at a time. */
+static void au_tap(const int16_t *x, uint32_t n)
+{
+	static uint32_t was;
+	uint32_t f = WIRE_Filled();
+	Work *w = s_w;
+
+	if (w)
+		af_feed(&w->af, x, n, f >= was ? f - was : 0u);
+	was = f;
+}
+
+/* REG_48 bits 9-0 at the highest for the converter; the speaker is off meanwhile. REG_47 bits 11-8: the FM audio stays on
+ * with the squelch closed, so that no packet loses its start. The system writes both anew at times. */
+static void au_hold(Work *w)
+{
+	uint16_t v = BK4819_ReadRegister(0x47u);
+
+	if ((v & 0x0F00u) != 0x0100u) {
+		BK4819_WriteRegister(0x47u, (uint16_t)((v & ~0x0F00u) | 0x0100u));
+		w->own47 = 1;
+	}
+	if (BK4819_ReadRegister(0x48u) != 0xB3BFu)
+		BK4819_WriteRegister(0x48u, 0xB3BFu);
+}
+
+static void vol_back(void)
+{
+	unsigned v = gVfo.volume, g = v > 15u ? 63u : v * 4u + (v ? 3u : 0u);
+
+	BK4819_WriteRegister(0x48u, (uint16_t)((0xB00Fu | g << 4) & 0xB3FFu));
+}
+
+static void mute_set(Work *w, int on);
+
+/* The input to use now: the audio only with the app on the screen, as it takes the speaker. */
+static int au_wanted(const Work *w)
+{
+	return w->rxin == IN_AUDIO && !w->behind && !w->au_fail && rxa() != 0;
+}
+
 /* Start the receiver. SetSync(0, 0) gives the firmware its own sync words back. */
 static void rx_start(Work *w)
 {
 	const FskRxStat_t *st;
 
+	dx_reset(w);
+	w->dx_win = w->dx_quiet = SYSTEM_Ms();
+	if (au_wanted(w)) {
+		mute_set(w, 0);
+		af_init(&w->af);
+		if (rxa()->start(au_tap)) {
+			w->audio = w->modem = 1;
+			rx_filters(w, 1);
+			au_hold(w);
+			return;
+		}
+		w->au_fail = 1;
+		say(w, "AUDIO INPUT IS TAKEN", 1);
+	}
 	rx_filters(w, 1);
 	FSKRX_Start(0);
 	FSKRX_SetSync(DX_SYNC, DX_SYNC);
@@ -1311,15 +1219,21 @@ static void rx_start(Work *w)
 		w->dx_words = st->words;
 		w->dx_syncs = st->syncs;
 	}
-	dx_reset(w);
-	w->dx_win = w->dx_quiet = SYSTEM_Ms();
 	w->modem = 1;
 }
 
 static void rx_stop(Work *w)
 {
-	if (w->modem)
+	if (w->audio) {
+		WIRE_Stop();
+		w->audio = 0;
+		if (w->own47 && !RADIO_Carrier())
+			BK4819_WriteRegister(0x47u, (uint16_t)(BK4819_ReadRegister(0x47u) & ~0x0F00u));
+		w->own47 = 0;
+		vol_back();
+	} else if (w->modem) {
 		FSKRX_Stop();
+	}
 	w->modem = 0;
 	rx_filters(w, 0);
 }
@@ -1527,6 +1441,59 @@ static int dx_mend(uint8_t *b, unsigned n, uint16_t err)
 	return 0;
 }
 
+/* What a wrong level does to the FCS: the level of bit p makes p and p + 1 wrong. bits: the data, before the FCS. */
+static uint16_t dx_wrong(unsigned p, unsigned bits)
+{
+	uint16_t e = 0;
+	unsigned q, i;
+
+	for (q = p; q < p + 2u && q < bits + 16u; q++) {
+		uint16_t c = 0x8408u;
+
+		if (q >= bits) {
+			e ^= (uint16_t)(1u << (q - bits));
+			continue;
+		}
+		for (i = q; i + 1u < bits; i++)
+			c = dx_step(c);
+		e ^= c;
+	}
+	return e;
+}
+
+static void dx_flip(uint8_t *b, unsigned p, unsigned n)
+{
+	unsigned q;
+
+	for (q = p; q < p + 2u && q < n * 8u; q++)
+		b[q >> 3] ^= (uint8_t)(1u << (q & 7u));
+}
+
+/* The audio input knows which levels were in doubt, by lost samples or two tones as strong (0.3): only those are tried, one
+ * or two of them. That fits by chance far less often than trying all. */
+static int dx_mend_doubt(Dx *x, unsigned n, uint16_t err)
+{
+	uint16_t e[DOUBTS];
+	unsigned i, k;
+
+	for (i = 0; i < x->nd; i++)
+		e[i] = dx_wrong(x->doubt[i], (n - 2u) * 8u);
+	for (i = 0; i < x->nd; i++)
+		for (k = i; k < x->nd; k++) {
+			if ((k == i ? e[i] : e[i] ^ e[k]) != err)
+				continue;
+			dx_flip(x->buf, x->doubt[i], n);
+			if (k != i)
+				dx_flip(x->buf, x->doubt[k], n);
+			if (dx_sane(x->buf, n - 2u))
+				return 1;
+			dx_flip(x->buf, x->doubt[i], n);
+			if (k != i)
+				dx_flip(x->buf, x->doubt[k], n);
+		}
+	return 0;
+}
+
 static void dx_frame(Work *w, Dx *x, unsigned n)
 {
 	uint32_t now = SYSTEM_Ms();
@@ -1540,8 +1507,9 @@ static void dx_frame(Work *w, Dx *x, unsigned n)
 	if (f != g) {
 		if (!w->dx_on)
 			return;                    /* noise */
-		if (!dx_mend(x->buf, n, (uint16_t)(f ^ g))) {
-			w->nbad++;
+		if (!(w->audio ? dx_mend_doubt(x, n, (uint16_t)(f ^ g)) : dx_mend(x->buf, n, (uint16_t)(f ^ g)))) {
+			if (!w->audio || x == &w->dx[AF_SL / 2u])   /* one of the slicers speaks for all */
+				w->nbad++;
 			return;
 		}
 		mended = 1;
@@ -1577,6 +1545,7 @@ static void dx_bit(Work *w, Dx *x, unsigned bit)
 			dx_frame(w, x, (x->nb - 7u) >> 3);
 		x->ok = 1;
 		x->nb = 0;
+		x->nd = 0;
 		x->ones = 0;
 		return;
 	}
@@ -1617,6 +1586,51 @@ static void dx_word(Work *w, uint16_t v)
 	}
 }
 
+/* A long frame has no flags inside: while the carrier stays on it is still the same transmission. */
+static void dx_over(Work *w, uint32_t now)
+{
+	if (now - w->dx_flag_ms > 3500u || (now - w->dx_flag_ms > 1000u && now - w->dx_quiet > 100u))
+		w->dx_on = 0;
+}
+
+/* Decode what the capture interrupt has put by (0.3). */
+static void au_poll(Work *w)
+{
+	uint32_t now;
+	unsigned k;
+
+	for (k = 0; k < AF_SL; k++) {
+		Dx *x = &w->dx[k];
+		int v;
+
+		while ((v = af_take(&w->af, k)) != -1) {
+			unsigned bit = (unsigned)v & AF_LEVEL;
+
+			if (v == -2) {                 /* the main loop was held up for too long */
+				x->ones = x->ok = x->pairs = 0;
+				x->nb = 0;
+				continue;
+			}
+			if (v & AF_DOUBT && x->ok && x->nd < DOUBTS)
+				x->doubt[x->nd++] = x->nb;
+			dx_bit(w, x, bit == x->lvl);       /* NRZI: no change of tone is a 1 */
+			x->lvl = (uint8_t)bit;
+		}
+	}
+	now = SYSTEM_Ms();
+	if (RADIO_Carrier())
+		w->dx_quiet = now;
+	dx_over(w, now);
+	if (now - w->au_ms >= 1000u) {
+		k = af_level(&w->af) / 4u;
+		if (w->dx_on)                      /* of a transmission, not of the noise after it */
+			w->au_level = (uint8_t)(k > 255u ? 255u : k);
+		w->au_ms = now;
+	}
+	rx_filters(w, 1);
+	au_hold(w);
+}
+
 /* Decode the words the chip delivered since the last call. */
 static void dx_poll(Work *w)
 {
@@ -1649,21 +1663,19 @@ static void dx_poll(Work *w)
 	/* A window ends after 6.8 s wherever it is, maybe in a packet: start an old one again in a quiet moment. */
 	if (RADIO_Carrier())
 		w->dx_quiet = now;
-	/* A long frame has no flags inside: while the carrier stays on it is still the same transmission. */
-	if (now - w->dx_flag_ms > 3500u || (now - w->dx_flag_ms > 1000u && now - w->dx_quiet > 100u))
-		w->dx_on = 0;
+	dx_over(w, now);
 	if (now - w->dx_win >= 5000u && now - w->dx_quiet >= 300u && now - w->dx_flag_ms >= 1000u)
 		rx_start(w);
 	rx_filters(w, 1);                          /* RADIO_Apply may have written it */
 	rx_patch(w);
 }
 
-/* A packet is coming in: drawing takes long enough for the chip's FIFO to overflow. */
+/* A packet is coming in: drawing takes long enough for the chip's FIFO to overflow. The audio comes by interrupt. */
 static int rx_busy(const Work *w)
 {
 	uint32_t now = SYSTEM_Ms();
 
-	return w->dx_on && now - w->dx_flag_ms < 3000u && now - w->dx_on_ms < DX_HOLD_MAX &&
+	return !w->audio && w->dx_on && now - w->dx_flag_ms < 3000u && now - w->dx_on_ms < DX_HOLD_MAX &&
 	       (now - w->dx_flag_ms < DX_HOLD_MS || RADIO_Carrier());
 }
 
@@ -1673,51 +1685,12 @@ static void poll_rx(Work *w)
 
 	if (!w->modem)
 		return;
+	if (w->audio) {
+		au_poll(w);
+		return;
+	}
 	(void)FSKRX_Poll(&f);                      /* moves the chip's FIFO into FSKRX_Raw() */
 	dx_poll(w);
-}
-
-/* The callsign and the text typed here go into the beacon learned from the phone (2.31). */
-static void bcn_mine(Work *w)
-{
-	unsigned n;
-
-	if (!w->bcn_len)
-		return;
-	if (w->call_own)
-		(void)aprspos_set_source(w->bcn_frame, w->bcn_len, w->own_call);
-	if (w->bcn_own && (n = aprspos_set_comment(w->bcn_frame, w->bcn_len, BCN_MAX, w->bcn_text)) != 0)
-		w->bcn_len = (uint8_t)n;
-}
-
-/* Own callsign and position frame: learned from a report sent by the client through KISS. */
-static void learn_own(Work *w, const uint8_t *frame, unsigned len)
-{
-	char call[10];
-	int32_t lat, lon;
-
-	if (!len)
-		return;
-	if (aprspos_source(frame, len, call)) {
-		/* What this app sends comes by here too. */
-		if ((!w->call_own || !same(call, w->own_call)) && !same(w->phone_call, call)) {
-			set_text(w->phone_call, sizeof w->phone_call, call);
-			w->own_dirty = 1;
-		}
-		if (!w->call_own)
-			set_text(w->own_call, sizeof w->own_call, call);
-	}
-	if (!aprspos_position(frame, len, &lat, &lon))
-		return;
-	w->own_lat = lat;
-	w->own_lon = lon;
-	w->own_known = 1;
-	if (len <= BCN_MAX) {
-		memcpy(w->bcn_frame, frame, len);
-		w->bcn_len = (uint8_t)len;
-		bcn_mine(w);
-	}
-	w->own_dirty = 1;
 }
 
 /* Workaround for NRFB (BK4819 REG_00 = 0x4829), as in RNS TNC, TNC BLE and APRS: RADIO_SendAfsk turns on the local
@@ -1808,15 +1781,15 @@ static void mute_set(Work *w, int on)
 		if (now & 0x03F0u)
 			BK4819_WriteRegister(0x48u, (uint16_t)(now & ~0x03F0u));
 	} else if (!(now & 0x03F0u)) {
-		unsigned v = gVfo.volume, g = v > 15u ? 63u : v * 4u + (v ? 3u : 0u);
-
-		BK4819_WriteRegister(0x48u, (uint16_t)((0xB00Fu | g << 4) & 0xB3FFu));
+		vol_back();
 	}
 	w->muted = (uint8_t)(on != 0);
 }
 
 static void mute_tick(Work *w)
 {
+	if (w->audio)                              /* silent already, and the register is the converter's */
+		return;
 	mute_set(w, w->mute && RADIO_State() != RADIO_TX && !(w->behind && gVfo.freq != w->home_freq));
 }
 
@@ -1869,28 +1842,32 @@ static int tx_frame(Work *w, const uint8_t *frame, unsigned n, const char *ok_ms
 	return ok;
 }
 
+/* The symbols of the setup, in the main table. */
+#define ICONS 6u
+static const char ICON_CODE[ICONS + 1u] = "[>-b;s";
+static const char ICON_TAG[ICONS][8] = { "WALKING", "CAR", "HOUSE", "BIKE", "CAMPING", "BOAT" };
+
+static int bcn_ready(const Work *w)
+{
+	return w->own_call[0] && w->own_known;
+}
+
 static void send_beacon(Work *w, const char *ok_msg)
 {
-	uint8_t frame[BCN_MAX + 2u];
-	uint16_t fcs;
+	uint8_t info[BTEXT_MAX + 24u];
 
-	if (!w->bcn_len) {
-		say(w, "NO POS YET", 1);
+	if (!bcn_ready(w)) {
+		say(w, w->own_call[0] ? "NO POSITION: * AND 2" : "NO CALLSIGN: * AND 1", 1);
 		return;
 	}
-	memcpy(frame, w->bcn_frame, w->bcn_len);
-	fcs = kiss_fcs(frame, w->bcn_len);
-	frame[w->bcn_len] = (uint8_t)fcs;
-	frame[w->bcn_len + 1u] = (uint8_t)(fcs >> 8);
-	queue_tx(w, frame, (unsigned)w->bcn_len + 2u, ok_msg);
+	tx_ui(w, info, aprspos_build_pos(w->own_lat, w->own_lon, ICON_CODE[w->icon % ICONS], w->bcn_text, info, sizeof info), ok_msg);
 }
 
 static const uint8_t BCN_MIN[4] = { 0u, 10u, 15u, 30u };
 
-/* Auto-beacon while enabled and no BLE client is subscribed (avoids colliding with the watch). */
 static void try_beacon(Work *w)
 {
-	if (!w->bcn_mode || !w->bcn_len || (w->up && w->gatt.cccd))
+	if (!w->bcn_mode || !bcn_ready(w))
 		return;
 	if ((uint32_t)(gAppsUptimeMs - w->bcn_ms) < (uint32_t)BCN_MIN[w->bcn_mode & 3u] * 60000u)
 		return;
@@ -1917,7 +1894,6 @@ static void try_tx(Work *w)
 	w->csma_start = 0;
 	if (!n)
 		return;
-	learn_own(w, w->scratch, n >= 2u ? n - 2u : 0u);   /* the watch's own position report, FCS left off */
 	pump_in(w);
 	tx_frame(w, w->scratch, n, "SENT");
 	pump_in(w);
@@ -1932,14 +1908,10 @@ static void work(Work *w)
 	try_tx(w);
 	try_beacon(w);
 	out_tick(w);
-	pump_cache(w);
-	pump_tel(w);
-	if (flush_pend(w))
-		pump_out(w);
+	(void)flush_pend(w);
 }
 
-static void mute_set(Work *w, int on);
-
+/* Bluetooth off, or back to the system. */
 static void disarm(Work *w)
 {
 	gBtRaw.acl = 0;
@@ -1955,8 +1927,15 @@ static void disarm(Work *w)
 		w->up = 0;
 		w->gatt.cccd = 0;
 	}
+	w->gps = 0;
 	BT_Raw(false);
 	w->bt_ok = 0;
+}
+
+static void shut(Work *w)
+{
+	if (gBtRaw.own == w)
+		disarm(w);
 	mute_set(w, 0);
 	rx_stop(w);
 	FSKRX_SetSync(0, 0);                       /* the firmware's own sync words, for the next app */
@@ -1985,8 +1964,17 @@ static int arm(Work *w)
 
 static void ensure(Work *w)
 {
-	if (gBtRaw.acl != on_acl || gBtRaw.own != w)
-		arm(w);
+	if (ble_wanted(w)) {
+		if (gBtRaw.acl != on_acl || gBtRaw.own != w)
+			arm(w);
+	} else if (gBtRaw.own == w && (!w->ble_done || (uint32_t)(gAppsUptimeMs - w->ble_ms) >= 3000u)) {
+		disarm(w);                         /* after the answer to the phone has gone out */
+		if (w->ble == BLE_ONCE)
+			say(w, "GOT POS., BT IS OFF", 0);
+		w->view_dirty = 1;
+	}
+	if (w->modem && w->audio != au_wanted(w))
+		rx_stop(w);
 	if (!w->modem)
 		rx_start(w);
 }
@@ -2038,13 +2026,19 @@ static void set_default(Work *w)
 	memcpy(w->reply, REPLY_DEF, sizeof w->reply);
 }
 
-/* Stored record under MODE_KEY, one record per app (APPDATA_MAX = 256):
- *   1 byte      RX mode (as before 1.93)
- *   10 bytes    RX mode, own_known, own lat/lon (1.93, little endian)
- *   11 bytes    the same plus distance units, 0 km, 1 mi, 2 NM (1.94)
- *   13+len      the same plus bcn_mode, bcn_len and saved position frame without FCS (1.97)
- *   17+len      the same plus the transmit settings (2.16)
- * Shorter records from older versions load cleanly with defaults for newer fields. */
+/* The record of the app's storage (0.3), under MODE_KEY:
+ *   0 REC_MARK  1 input << 4 | tones << 2 | filter  2 from where the position is  3-6 latitude  7-10 longitude
+ *   11 units | mute << 4  12 auto beacon  13 symbol  14 Bluetooth  15 TX delay / 10 ms  16 persistence  17 slot / 10 ms
+ *   18-26 callsign, then the beacon's text and the five replies, a length and the characters each.
+ * Until 0.2 the first byte was 0x10 to 0x1F and the beacon was the phone's frame: load_old() takes over what is in it. */
+#define REC_MARK 0x31u
+#define REC_TEXT 27u
+#define REC_MAX  (REC_TEXT + 1u + BTEXT_MAX + REPLIES * (REPLY_MAX + 1u))
+#define OLD_FRAME 128u                       /* the longest frame of the old record */
+#define OLD_MAX  (13u + OLD_FRAME + 4u + 20u + REPLIES * 19u)
+_Static_assert(REC_MAX <= APPDATA_CAPACITY, "what an app may keep");
+_Static_assert(REC_MAX <= KISS_AIR_MAX && OLD_MAX <= KISS_AIR_MAX, "the record is put together in scratch");
+
 static void put32(uint8_t *p, int32_t v)
 {
 	memcpy(p, &v, 4);
@@ -2058,70 +2052,93 @@ static int32_t get32(const uint8_t *p)
 	return v;
 }
 
-/* 2.16, after the beacon frame: SET_MARK, TX delay / 10 ms, persistence, slot time / 10 ms */
-#define SET_LEN  4u
-#define SET_MARK 0x5Au
-/* 2.31, after those: OWN_MARK, flags (bit 0 callsign, bit 1 beacon text typed here), the callsign in 9 bytes, and the
- * quick replies, a length and the text each; then the phone's callsign in 9 bytes (2.33). */
-#define OWN_MARK 0x5Bu
-#define OWN_LEN  (20u + REPLIES * (REPLY_MAX + 1u))
-#define REC_MAX  (13u + BCN_MAX + SET_LEN + OWN_LEN)
-_Static_assert(REC_MAX <= APPDATA_CAPACITY, "what an app may keep");
-_Static_assert(REC_MAX <= KISS_AIR_MAX, "the record is put together in scratch");
-
-static void load_own(Work *w, const uint8_t *q, unsigned n)
+static int pos_ok(int32_t lat, int32_t lon)
 {
-	unsigned i, k, at = 11u;
+	return lat >= -90 * 6000 && lat <= 90 * 6000 && lon >= -180 * 6000 && lon <= 180 * 6000;
+}
 
-	if (n < 11u || q[0] != OWN_MARK)
-		return;
-	if (q[1] & 1u) {
-		char c[10];
+/* A length and that many characters, into dst of cap bytes. Returns where the next one starts, 0 if the record ends. */
+static unsigned get_text(const uint8_t *m, unsigned at, unsigned n, char *dst, unsigned cap)
+{
+	unsigned i, k;
 
-		memcpy(c, q + 2, 9);
-		c[9] = 0;
-		if (aprspos_call_ok(c)) {
-			w->call_own = 1;
-			set_text(w->own_call, sizeof w->own_call, c);
-		}
-	}
-	if ((q[1] & 2u) && w->bcn_len) {
-		w->bcn_own = 1;
-		(void)aprspos_comment(w->bcn_frame, w->bcn_len, w->bcn_text, sizeof w->bcn_text);
-	}
-	for (i = 0; i < REPLIES && at < n; i++) {
-		k = q[at++];
-		if (!k || k > 18u || at + k > n)   /* 18 until 2.36 */
-			return;
-		memcpy(w->reply[i], q + at, k < REPLY_MAX ? k : REPLY_MAX);
-		w->reply[i][k < REPLY_MAX ? k : REPLY_MAX] = 0;
-		at += k;
-	}
-	if (at + 9u <= n) {
-		char c[10];
+	if (at >= n || at + 1u + m[at] > n)
+		return 0;
+	k = m[at];
+	for (i = 0; i < cap; i++)
+		dst[i] = i < k && i + 1u < cap ? (char)m[at + 1u + i] : 0;
+	return at + 1u + k;
+}
 
-		memcpy(c, q + at, 9);
-		c[9] = 0;
-		if (aprspos_call_ok(c))
-			set_text(w->phone_call, sizeof w->phone_call, c);
+static void load_replies(Work *w, const uint8_t *m, unsigned at, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < REPLIES && at && at < n; i++)
+		if (m[at])
+			at = get_text(m, at, n, w->reply[i], sizeof w->reply[i]);
+		else
+			at++;
+}
+
+static void load_call(Work *w, const uint8_t *m)
+{
+	char c[10];
+
+	memcpy(c, m, 9);
+	c[9] = 0;
+	if (aprspos_call_ok(c))
+		set_text(w->own_call, sizeof w->own_call, c);
+}
+
+static void load_times(Work *w, const uint8_t *q)
+{
+	if (q[0] >= TXD_MIN / 10u && q[0] <= TXD_MAX / 10u && q[2] >= SLOT_MIN / 10u && q[2] <= SLOT_MAX / 10u) {
+		w->set_txd = (uint16_t)(q[0] * 10u);
+		w->set_p = q[1];
+		w->set_slot = (uint16_t)(q[2] * 10u);
+		set_apply(w);
 	}
 }
 
-static unsigned save_own(const Work *w, uint8_t *q)
+/* A record of 0.1 or 0.2: 10 bytes of position, units, beacon time, the phone's beacon, 0x5A and the times, 0x5B and what was
+ * typed here. */
+static void load_old(Work *w, const uint8_t *m, uint32_t n)
 {
-	unsigned i, k, at = 11u;
+	unsigned at;
 
-	q[0] = OWN_MARK;
-	q[1] = (uint8_t)(w->call_own | w->bcn_own << 1);
-	memcpy(q + 2, w->own_call, 9);
-	for (i = 0; i < REPLIES; i++) {
-		for (k = 0; w->reply[i][k]; k++)
-			q[at + 1u + k] = (uint8_t)w->reply[i][k];
-		q[at] = (uint8_t)k;
-		at += k + 1u;
+	w->rxset = m[0] & 3u;
+	w->rxtone = m[0] >> 2 & 3u;
+	if (n < 13u)
+		return;
+	if (m[1] == 1u && pos_ok(get32(m + 2), get32(m + 6))) {
+		w->own_lat = get32(m + 2);
+		w->own_lon = get32(m + 6);
+		w->own_known = POS_PHONE;
 	}
-	memcpy(q + at, w->phone_call, 9);
-	return at + 9u;
+	w->units = (m[10] & 3u) % 3u;
+	w->mute = m[10] >> 4 & 1u;
+	w->bcn_mode = m[11] & 3u;
+	at = 13u + m[12];
+	if (m[12] > OLD_FRAME || at + 4u > n)
+		return;
+	if (m[12]) {
+		char c[10];
+
+		if (aprspos_source(m + 13, m[12], c))
+			set_text(w->own_call, sizeof w->own_call, c);
+		(void)aprspos_comment(m + 13, m[12], w->bcn_text, sizeof w->bcn_text);
+		upstr(w->bcn_text);
+	}
+	if (m[at] != 0x5Au)
+		return;
+	load_times(w, m + at + 1u);
+	at += 4u;
+	if (at + 11u > n || m[at] != 0x5Bu)
+		return;
+	if (m[at + 1u] & 1u)
+		load_call(w, m + at + 2u);
+	load_replies(w, m, at + 11u, n);
 }
 
 static void load_mode(Work *w)
@@ -2132,44 +2149,39 @@ static void load_mode(Work *w)
 
 	if (!s)
 		return;
-	n = s->load(MODE_KEY, m, REC_MAX);
-	/* 0x10 + the receive filter (2.11, 2.23); the RX mode of older versions is not used */
-	if (n && (m[0] & 0xF0u) == 0x10u && (m[0] & 0x0Fu) < RX_KINDS) {
-		w->rxset = m[0] & 3u;
-		w->rxtone = m[0] >> 2 & 3u;        /* 2.28 */
+	n = s->load(MODE_KEY, m, KISS_AIR_MAX < APPDATA_CAPACITY ? KISS_AIR_MAX : APPDATA_CAPACITY);
+	if (n && (m[0] & 0xF0u) == 0x10u) {
+		load_old(w, m, n);
+		return;
 	}
-	if (n >= 10u && m[1] == 1u) {
-		w->own_lat = get32(m + 2);
-		w->own_lon = get32(m + 6);
-		if (w->own_lat >= -90 * 6000 && w->own_lat <= 90 * 6000 && w->own_lon >= -180 * 6000 && w->own_lon <= 180 * 6000)
-			w->own_known = 1;
+	if (n < REC_TEXT || m[0] != REC_MARK)
+		return;
+	w->rxset = m[1] & 3u;
+	w->rxtone = m[1] >> 2 & 3u;
+	w->rxin = m[1] >> 4 & 1u;
+	if (m[2] <= POS_TYPED && pos_ok(get32(m + 3), get32(m + 7))) {
+		w->own_known = m[2];
+		w->own_lat = get32(m + 3);
+		w->own_lon = get32(m + 7);
 	}
-	if (n >= 11u && !(m[10] & 0xECu) && (m[10] & 3u) < 3u) {
-		w->units = m[10] & 3u;
-		w->mute = m[10] >> 4;              /* 2.30 */
-	}
-	if (n >= 13u) {
-		if (m[11] < 4u)
-			w->bcn_mode = m[11];
-		if (m[12] <= BCN_MAX && n >= 13u + (uint32_t)m[12]) {
-			w->bcn_len = m[12];
-			if (w->bcn_len) {
-				memcpy(w->bcn_frame, m + 13, w->bcn_len);
-				aprspos_source(w->bcn_frame, w->bcn_len, w->own_call);
-			}
-			if (n >= 13u + (uint32_t)w->bcn_len + SET_LEN && m[13u + w->bcn_len] == SET_MARK) {
-				const uint8_t *q = m + 14u + w->bcn_len;
+	w->units = (m[11] & 3u) % 3u;
+	w->mute = m[11] >> 4 & 1u;
+	w->bcn_mode = m[12] & 3u;
+	w->icon = m[13] % ICONS;
+	w->ble = m[14] % 3u;
+	load_times(w, m + 15);
+	load_call(w, m + 18);
+	load_replies(w, m, get_text(m, REC_TEXT, n, w->bcn_text, sizeof w->bcn_text), n);
+}
 
-				if (q[0] >= TXD_MIN / 10u && q[0] <= TXD_MAX / 10u && q[2] >= SLOT_MIN / 10u && q[2] <= SLOT_MAX / 10u) {
-					w->set_txd = (uint16_t)(q[0] * 10u);
-					w->set_p = q[1];
-					w->set_slot = (uint16_t)(q[2] * 10u);
-					set_apply(w);
-				}
-				load_own(w, q + 3, n - (17u + (uint32_t)w->bcn_len));
-			}
-		}
-	}
+static unsigned put_text(uint8_t *m, unsigned at, const char *t)
+{
+	unsigned k;
+
+	for (k = 0; t[k]; k++)
+		m[at + 1u + k] = (uint8_t)t[k];
+	m[at] = (uint8_t)k;
+	return at + 1u + k;
 }
 
 /* Returns 1 when saved. A save can be refused by the 5 s gap between saves; then it is tried later. */
@@ -2177,24 +2189,26 @@ static int save_mode(Work *w)
 {
 	const StorageFeature_t *s = store();
 	uint8_t *m = w->scratch;
-	uint32_t len = 13u + (uint32_t)w->bcn_len + SET_LEN;
+	unsigned i, len;
 
 	if (!s)
 		return 1;
-	m[0] = (uint8_t)(0x10u | w->rxset | (w->test_on ? w->test_back : w->rxtone) << 2);
-	m[1] = w->own_known;
-	put32(m + 2, w->own_lat);
-	put32(m + 6, w->own_lon);
-	m[10] = (uint8_t)(w->units | w->mute << 4);
-	m[11] = w->bcn_mode;
-	m[12] = w->bcn_len;
-	if (w->bcn_len)
-		memcpy(m + 13, w->bcn_frame, w->bcn_len);
-	m[13u + w->bcn_len] = SET_MARK;
-	m[14u + w->bcn_len] = (uint8_t)(w->set_txd / 10u);
-	m[15u + w->bcn_len] = w->set_p;
-	m[16u + w->bcn_len] = (uint8_t)(w->set_slot / 10u);
-	len += save_own(w, m + len);
+	m[0] = REC_MARK;
+	m[1] = (uint8_t)(w->rxset | (w->test_on ? w->test_back : w->rxtone) << 2 | w->rxin << 4);
+	m[2] = w->own_known;
+	put32(m + 3, w->own_lat);
+	put32(m + 7, w->own_lon);
+	m[11] = (uint8_t)(w->units | w->mute << 4);
+	m[12] = w->bcn_mode;
+	m[13] = w->icon;
+	m[14] = w->ble;
+	m[15] = (uint8_t)(w->set_txd / 10u);
+	m[16] = w->set_p;
+	m[17] = (uint8_t)(w->set_slot / 10u);
+	memcpy(m + 18, w->own_call, 9);
+	len = put_text(m, REC_TEXT, w->bcn_text);
+	for (i = 0; i < REPLIES; i++)
+		len = put_text(m, len, w->reply[i]);
 	return s->save(MODE_KEY, m, len) == len;
 }
 
@@ -2272,7 +2286,7 @@ static __attribute__((noinline)) void pr(int r, const char *t, uint16_t c)
 
 static const char BCN_TAG[4][4] = { "OFF", "10M", "15M", "30M" };
 
-/* The help (2.16): the keys, what the main screen shows, the counters, the transmit settings, and the rare counters. */
+/* The help (2.16): the keys, the station, what the screens show, the counters and the settings of the radio. */
 #define HELP_PAGES 8u
 #define HELP_ROWS  9u
 static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
@@ -2288,11 +2302,22 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"* SETUP: THE REST",
 	},
 	{
-		"TOP RIGHT: BLUETOOTH",
-		" WAIT FOR THE PHONE",
-		" LINK ALMOST READY",
-		" LIVE CONNECTED",
-		" NO BT DID NOT START",
+		"TO START, IN SETUP:",
+		" 1 YOUR CALLSIGN",
+		" 2 YOUR POSITION",
+		"THE POSITION IS",
+		" TYPED, OR IT COMES",
+		" FROM APRSDROID BY",
+		" BLUETOOTH (8 BT).",
+		"NOTHING ELSE OF THE",
+		" PHONE IS USED.",
+	},
+	{
+		"TOP RIGHT: THE PHONE",
+		" WAIT NOT CONNECTED",
+		" LINK CONNECTED",
+		" GPS GAVE A POSITION",
+		" EMPTY: BT IS OFF",
 		"W/N WIDE OR NARROW",
 		"BCN AUTO BEACON TIME",
 		"BEACONS SHOW 8 S,",
@@ -2306,52 +2331,41 @@ static const char HELP[HELP_PAGES - 1u][HELP_ROWS][22] = {
 		"NEW: NOT READ YET",
 		"4 STATIONS WITH A",
 		" POSITION OR A TEXT",
-		"YOUR CALL, BEACON,",
-		"REPLIES: * THEN A/B",
-	},
-	{
-		"RX    DECODED",
-		"TX    PACKETS SENT",
-		"DENY  TX REFUSED",
-		"ERR   BAD READINGS",
-		"FIX   REPAIRED",
-		"BUF   KEPT FOR PHONE",
-		"HEARD SIGNALS WITH",
-		" DATA, % DECODED,",
-		" LEVEL OF LAST ONE",
-	},
-	{
-		"TXD  LEAD-IN, MS",
-		"P    CHANCE TO SEND",
-		"     IN EACH SLOT,",
-		"     0-255, 63=25%",
-		"SLOT TIME BETWEEN",
-		"     TRIES, MS",
-		"FD   FULL DUPLEX:",
-		"     NO WAITING",
-		"* CHANGES THEM",
-	},
-	{
-		"FILTER: RX AUDIO",
-		" 1 NORMAL AS IT IS",
-		" 2 NO DE-EMPHASIS",
-		" 3 FLAT, NO FILTERS",
-		" 4 LOW, LESS GAIN",
-		"HEARD AND % ARE KEPT",
-		" FOR EACH FILTER",
-		"* SETUP CHANGES IT",
+		"",
 		"",
 	},
 	{
-		"RX: THE CHIP'S TONES",
-		"APRS SENDS 1200 AND",
-		"2200HZ. THE CHIP HAS",
-		"ONLY 1200/1800 AND",
-		"1200/2400. + HAS THE",
-		"OTHER PAIR'S FILTER",
-		"SPEED ALWAYS 1200BPS",
-		"* SETUP, 5 CHANGES",
-		" AND HAS A TEST",
+		"STATUS, KEY 7:",
+		"DENY  TX REFUSED",
+		"ERR   BAD READINGS",
+		"FIX   REPAIRED",
+		"HEARD SIGNALS WITH",
+		" DATA, % DECODED,",
+		" LEVEL OF LAST ONE",
+		"LOST  AUDIO THAT",
+		" BLUETOOTH COST",
+	},
+	{
+		"INPUT (SETUP, A/B):",
+		"CHIP  THE RADIO CHIP",
+		" DECODES. IT IS WEAK",
+		" AT IT. WITH SOUND.",
+		"AUDIO THE APP DOES.",
+		" NO SOUND. BEST WITH",
+		" BT OFF. ONLY WITH",
+		" THE APP ON SCREEN,",
+		" ELSE CHIP GOES ON.",
+	},
+	{
+		"TONES, FILTER, MUTE:",
+		" INPUT CHIP ONLY",
+		"APRS IS 1200/2200HZ,",
+		" THE CHIP HAS ONLY",
+		" TWO THAT ARE NEAR",
+		"TXD  LEAD-IN, MS",
+		"P    CHANCE TO SEND",
+		"SLOT TIME BETWEEN",
+		"     TRIES, MS",
 	},
 };
 
@@ -2365,28 +2379,65 @@ static __attribute__((noinline)) void draw_help(Work *w)
 		for (r = 0; r < HELP_ROWS; r++)
 			pr((int)r, HELP[w->page][r], COLOR_TEXT);
 	} else {
-		ps(b, "VERSION " APP_VERSION);
-		pr(0, b, COLOR_RX);
-		pr(2, "PACKETS LOST", COLOR_TEXT);
-		pi(ps(b, " FROM PHONE "), w->kiss.drops);
-		pr(3, b, COLOR_TEXT);
-		pi(ps(b, " TO PHONE   "), w->nmiss);
-		pr(4, b, COLOR_TEXT);
-		pr(6, "UNKNOWN COMMANDS", COLOR_TEXT);
-		pi(ps(b, " FROM PHONE "), w->kiss.ignored);
-		pr(7, b, COLOR_TEXT);
+		pr(0, "VERSION " APP_VERSION, COLOR_RX);
+		pr(2, "BY PP5PK", COLOR_TEXT);
+		pr(4, "FROM APRS KISS BY", COLOR_FILTER);
+		pr(5, "@RUNESTONE74, IN", COLOR_FILTER);
+		pr(6, "UV-5R-MINI-APPS", COLOR_FILTER);
 	}
 	ps(ps(pi(b, (int)w->page + 1), "/8"), "  A/B NEXT  EXIT");
 	pr(9, b, COLOR_DIM);
 }
 
-/* The setup screen (2.24): everything that can be set. 5 on the main screen is a shortcut to one of them.
- * 2.27: numbered rows. UP / DOWN and MENU, or the row's number, open one; its value is then stepped or typed and only
- * MENU puts it in. EXIT drops the change, and leaves from the list.
- * 2.28: an open row has a screen of its own that says what it does. The options that end the connection are only here. */
-enum { SET_TXD, SET_P, SET_SLOT, SET_FILTER, SET_TONES, SET_BEACON, SET_UNITS, SET_ADDR, SET_MUTE, SET_ROWS,
-       SET_CALL = SET_ROWS, SET_BTEXT, SET_QUICK, SET_RESTART,      /* the second page (2.31, 2.38) */
-       SET_REPLY, SET_ALL = SET_REPLY + REPLIES };                  /* the quick replies: a screen of their own */
+/* The setup (2.24). UP / DOWN and MENU, or the row's number, open one; its value is then stepped or typed and only MENU puts it
+ * in (2.27). EXIT drops the change, and leaves from the list. An open row has a screen of its own that says what it does (2.28).
+ * 0.3: the first page is the station, all it takes to go on the air; the second the radio. */
+enum { SET_CALL, SET_POS, SET_ICON, SET_BTEXT, SET_BEACON, SET_QUICK, SET_UNITS, SET_BLE,
+       SET_INPUT, SET_TONES, SET_FILTER, SET_MUTE, SET_TXD, SET_P, SET_SLOT, SET_ADDR, SET_RESTART,
+       SET_ROWS, SET_PAGE2 = SET_INPUT,
+       SET_REPLY = SET_ROWS, SET_ALL = SET_REPLY + REPLIES };       /* the quick replies: a screen of their own */
+
+static const char SET_NAME[SET_ROWS][11] = {
+	"CALL", "POS.", "SYMBOL", "TEXT", "BEACON", "REPLIES", "UNITS", "BT",
+	"INPUT", "TONES", "FILTER", "MUTE", "TXD", "P", "SLOT", "BT ADDR", "BT RESTART" };
+static const char BLE_TAG[3][5] = { "OFF", "ON", "ONCE" };
+
+static unsigned set_first(unsigned row)
+{
+	return row < SET_PAGE2 ? 0u : row < SET_ROWS ? SET_PAGE2 : SET_REPLY;
+}
+
+static unsigned set_end(unsigned row)
+{
+	return row < SET_PAGE2 ? SET_PAGE2 : row < SET_ROWS ? SET_ROWS : SET_ALL;
+}
+
+/* How many options a row has, 0: a number, or not a value. */
+static unsigned set_count(unsigned row)
+{
+	switch (row) {
+	case SET_ICON:   return ICONS;
+	case SET_BEACON: return 4;
+	case SET_UNITS:
+	case SET_BLE:
+	case SET_ADDR:   return 3;
+	case SET_INPUT:
+	case SET_MUTE:   return 2;
+	case SET_TONES:  return RX_TONES + 1u;     /* and RX TEST */
+	case SET_FILTER: return RX_SETS;
+	default:         return 0;
+	}
+}
+
+static int set_number(unsigned row)
+{
+	return row == SET_TXD || row == SET_P || row == SET_SLOT;
+}
+
+static int set_valued(unsigned row)
+{
+	return set_count(row) || set_number(row);
+}
 
 static unsigned set_get(const Work *w, unsigned row)
 {
@@ -2400,19 +2451,17 @@ static unsigned set_get(const Work *w, unsigned row)
 	case SET_UNITS:  return w->units % 3u;
 	case SET_ADDR:   return 2u - w->addrmode % 3u;   /* PUBLIC first */
 	case SET_MUTE:   return w->mute;
+	case SET_ICON:   return w->icon % ICONS;
+	case SET_BLE:    return w->ble % 3u;
+	case SET_INPUT:  return w->rxin;
 	default:         return 0;
 	}
 }
 
-/* How many options a row has, 0: it is a number. */
-static unsigned set_count(unsigned row)
+static unsigned set_def(unsigned row)
 {
-	static const uint8_t N[SET_ROWS] = { 0, 0, 0, RX_SETS, RX_TONES + 1u, 4, 3, 3, 2 };   /* one more of TONES: RX TEST */
-
-	return N[row];
+	return row == SET_TXD ? TXD_DEF : row == SET_P ? P_DEF : row == SET_SLOT ? SLOT_DEF : row == SET_BLE ? BLE_ON : 0u;
 }
-
-static const char SET_NAME[SET_ROWS][8] = { "TXD", "P", "SLOT", "FILTER", "TONES", "BEACON", "UNITS", "BT ADDR", "MUTE" };
 
 /* The value or the option x of a row, as the list and the row's own screen show it. */
 static char *set_value(char *o, unsigned row, unsigned x)
@@ -2428,20 +2477,55 @@ static char *set_value(char *o, unsigned row, unsigned x)
 	case SET_BEACON: return ps(o, BCN_TAG[x & 3u]);
 	case SET_UNITS:  return ps(o, UNIT_TAG[x % 3u]);
 	case SET_ADDR:   return ps(o, ADDR_TAG[2u - x % 3u]);
+	case SET_ICON:   return ps(o, ICON_TAG[x % ICONS]);
+	case SET_BLE:    return ps(o, BLE_TAG[x % 3u]);
+	case SET_INPUT:  return ps(o, x ? "AUDIO" : "CHIP");
 	default:         return ps(o, x ? "ON" : "OFF");
 	}
 }
 
-/* Its number and its name, up to a column. */
+/* Its number on its page and its name, up to a column. */
 static char *set_name(char *o, unsigned row, unsigned width)
 {
 	char *from = o;
 
-	o = ps(ps(pi(o, (int)row + 1), " "), SET_NAME[row]);
+	o = ps(ps(pi(o, (int)(row - set_first(row)) + 1), " "), SET_NAME[row]);
 	while (o < from + width)
 		*o++ = ' ';
 	*o = 0;
 	return o;
+}
+
+/* What an option does, two lines. */
+static const char (*set_says(unsigned row, unsigned x))[22]
+{
+	static const char ICON[1][2][22] = { { "HOW THE MAPS OF THE", "OTHERS SHOW YOU." } };
+	static const char BCN[2][2][22] = { { "NO BEACON BY ITSELF.", "KEY 1 SENDS ONE." }, { "SENDS YOUR POSITION", "BY ITSELF." } };
+	static const char UNIT[3][2][22] = { { "KILOMETERS, TO THE", "STATIONS HEARD." }, { "MILES, TO THE", "STATIONS HEARD." },
+		{ "NAUTICAL MILES, TO", "THE STATIONS HEARD." } };
+	static const char BLE[3][2][22] = { { "NO PHONE. TYPE YOUR", "POSITION IN ROW 2." }, { "THE PHONE GIVES THE", "POSITION, EACH TIME." },
+		{ "OFF AS SOON AS THE", "PHONE GAVE A POS." } };
+	static const char INPUT[2][2][22] = { { "THE RADIO CHIP", "DECODES. WITH SOUND." }, { "THE APP DECODES.", "THE SPEAKER IS MUTE." } };
+	static const char TONES[RX_TONES + 1u][2][22] = { { "THE DEFAULT. APRS IS", "1200/2200, NEAR IT." },
+		{ "THE OTHER PAIR THAT", "THE CHIP HAS." }, { "AS 1, BUT WITH THE", "FILTER OF 2." }, { "AS 2, BUT WITH THE", "FILTER OF 1." },
+		{ "COMPARES THE FOUR BY", "TURNS, AN HOUR OR +." } };
+	static const char FILTER[RX_SETS][2][22] = { { "THE RADIO'S OWN", "FILTERS AND GAIN." }, { "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
+		{ "WITHOUT ANY AUDIO", "FILTER." }, { "THE RADIO'S FILTERS,", "LESS GAIN." } };
+	static const char ADDR[3][2][22] = { { "ALWAYS THE SAME.", "FOR APRSDROID." }, { "RANDOM, BUT IT STAYS", "THE SAME." },
+		{ "CHANGES BY ITSELF", "FROM TIME TO TIME." } };
+	static const char MUTE[2][2][22] = { { "THE APRS FREQUENCY", "SOUNDS AS USUAL." }, { "APRS IS SILENT, THE", "OTHER VFO SOUNDS." } };
+
+	switch (row) {
+	case SET_ICON:   return ICON[0];
+	case SET_BEACON: return BCN[x != 0u];
+	case SET_UNITS:  return UNIT[x];
+	case SET_BLE:    return BLE[x];
+	case SET_INPUT:  return INPUT[x];
+	case SET_TONES:  return TONES[x];
+	case SET_FILTER: return FILTER[x];
+	case SET_ADDR:   return ADDR[x];
+	default:         return MUTE[x];
+	}
 }
 
 /* An open row, all of them alike (2.40): its name; the options as a numbered list or the number with its range; what it
@@ -2455,21 +2539,8 @@ static __attribute__((noinline)) void draw_open(Work *w)
 		{ "", "", "TIME BETWEEN TRIES", "ON A FREE CHANNEL." },
 	};
 	static const char RANGE[3][22] = { " FROM 100 TO 1000", " FROM 1 TO 255", " FROM 10 TO 500" };
-	static const char OPT[SET_ROWS - SET_FILTER][RX_TONES + 1u][2][22] = {
-		{ { "THE RADIO'S OWN", "FILTERS AND GAIN." }, { "WITHOUT DE-EMPHASIS:", "THE HIGH TONE STAYS." },
-		  { "WITHOUT ANY AUDIO", "FILTER." }, { "THE RADIO'S FILTERS,", "LESS GAIN." } },
-		{ { "THE DEFAULT. APRS IS", "1200/2200, NEAR IT." }, { "THE OTHER PAIR THAT", "THE CHIP HAS." },
-		  { "AS 1, BUT WITH THE", "FILTER OF 2." }, { "AS 2, BUT WITH THE", "FILTER OF 1." },
-		  { "COMPARES THE FOUR BY", "TURNS, AN HOUR OR +." } },
-		{ { "NO BEACON BY ITSELF.", "KEY 1 SENDS ONE." }, { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" },
-		  { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" }, { "SENDS YOUR POSITION", "WHILE NO PHONE IS ON" } },
-		{ { "KILOMETERS, TO THE", "STATIONS HEARD." }, { "MILES, TO THE", "STATIONS HEARD." },
-		  { "NAUTICAL MILES, TO", "THE STATIONS HEARD." } },
-		{ { "ALWAYS THE SAME.", "FOR APRSDROID." }, { "RANDOM, BUT IT STAYS", "THE SAME." },
-		  { "CHANGES BY ITSELF", "FROM TIME TO TIME." } },
-		{ { "THE APRS FREQUENCY", "SOUNDS AS USUAL." }, { "APRS IS SILENT, THE", "OTHER VFO SOUNDS." } },
-	};
 	unsigned row = w->set_row, i, n = set_count(row), now = set_get(w, row);
+	const char (*says)[22];
 	char b[48];
 
 	ps(set_name(b, row, 11), "0=DEFAULT");
@@ -2483,10 +2554,10 @@ static __attribute__((noinline)) void draw_open(Work *w)
 		pr(1, b, COLOR_RX);
 		(void)set_value(ps(b, " NOW "), row, now);
 		pr(2, b, COLOR_TEXT);
-		pr(3, w->ed_bad ? " OUT OF RANGE" : RANGE[row], w->ed_bad ? COLOR_TX : COLOR_TEXT);
+		pr(3, w->ed_bad ? " OUT OF RANGE" : RANGE[row - SET_TXD], w->ed_bad ? COLOR_TX : COLOR_TEXT);
 		pr(4, " UP/DN STEP  * ERASE", COLOR_DIM);
 		for (i = 0; i < 4u; i++)
-			pr((int)i + 5, NUM[row][i], COLOR_FILTER);
+			pr((int)i + 5, NUM[row - SET_TXD][i], COLOR_FILTER);
 		return;
 	}
 	for (i = 0; i < n; i++) {
@@ -2500,24 +2571,109 @@ static __attribute__((noinline)) void draw_open(Work *w)
 			ps(o, " (NOW)");
 		pr((int)i + (test ? 2 : 1), b, marked ? COLOR_RX : test ? COLOR_WAIT : COLOR_TEXT);
 	}
-	if (row == SET_BEACON && !w->bcn_len)
-		pr(6, "NO POSITION YET", COLOR_WAIT);
-	else if (row == SET_ADDR)
+	if (row == SET_BEACON && !bcn_ready(w)) {
+		pr(6, w->own_call[0] ? "NO POSITION YET" : "NO CALLSIGN YET", COLOR_WAIT);
+	} else if (row == SET_ADDR) {
 		pr(6, "A CHANGE DISCONNECTS", COLOR_WAIT);
-	pr(7, OPT[row - SET_FILTER][w->ed_val][0], COLOR_FILTER);
-	pr(8, OPT[row - SET_FILTER][w->ed_val][1], COLOR_FILTER);
+	} else if (row == SET_BLE && w->rxin == IN_AUDIO) {
+		pr(5, "INPUT AUDIO HEARS", COLOR_WAIT);
+		pr(6, "BETTER WITH BT OFF", COLOR_WAIT);
+	} else if (row == SET_INPUT && !rxa()) {
+		pr(4, w->ed_bad ? "NOT IN THIS SYSTEM:" : "FOR AUDIO:", w->ed_bad ? COLOR_TX : COLOR_WAIT);
+		pr(5, "IT NEEDS A SYSTEM", COLOR_WAIT);
+		pr(6, "AFTER 1.0.28", COLOR_WAIT);
+	} else if (row == SET_INPUT && w->ed_val == IN_AUDIO) {
+		pr(4, "ONLY WITH THE APP", COLOR_WAIT);
+		pr(5, "ON SCREEN. BEST WITH", COLOR_WAIT);
+		pr(6, "BT OFF.", COLOR_WAIT);
+	} else if (row == SET_MUTE) {              /* the audio input is silent by itself */
+		pr(5, "FOR INPUT CHIP ONLY", COLOR_WAIT);
+	} else if (row == SET_TONES && w->ed_bad) {
+		pr(5, "TEST: INPUT CHIP", COLOR_TX);
+	}
+	says = set_says(row, w->ed_val);
+	pr(7, says[0], COLOR_FILTER);
+	pr(8, says[1], COLOR_FILTER);
+}
+
+/* Where the position is from, up to 9 characters. */
+static char *pos_from(const Work *w, char *o)
+{
+	if (w->own_known != POS_PHONE)
+		return ps(o, w->own_known ? "TYPED" : "NOT SET");
+	o = ps(o, "PHONE");
+	return w->pos_ms ? put_age(ps(o, " "), w->pos_ms) : o;
+}
+
+/* The position (0.3): what it is, and the ways to give one. */
+static __attribute__((noinline)) void draw_pos_row(Work *w)
+{
+	static const char WAY[3][22] = { "TYPE COORDINATES", "TYPE A GRID LOCATOR", "FORGET IT" };
+	unsigned i;
+	char b[48];
+
+	(void)pos_from(w, ps(b, "2 POS.     "));
+	pr(0, b, COLOR_NOTICE);
+	if (w->own_known) {
+		aprspos_coords(w->own_lat, w->own_lon, b);
+		pr(1, b, COLOR_TEXT);
+		aprspos_to_grid(w->own_lat, w->own_lon, ps(b, "GRID "));
+		pr(2, b, COLOR_TEXT);
+	}
+	for (i = 0; i < 3u; i++) {
+		ps(ps(pi(ps(b, i == w->ed_val ? ">" : " "), (int)i + 1), " "), WAY[i]);
+		if (i == 1u)                       /* 21 with the mark */
+			ps(b, i == w->ed_val ? ">2 TYPE GRID LOCATOR" : " 2 TYPE GRID LOCATOR");
+		pr((int)i + 4, b, i == w->ed_val ? COLOR_RX : COLOR_TEXT);
+	}
+	pr(7, w->ble ? "A POSITION FROM THE" : "OR FROM THE PHONE:", COLOR_FILTER);
+	pr(8, w->ble ? "PHONE REPLACES IT." : "ROW 8, BT ON.", COLOR_FILTER);
+	pr(9, "MENU OK    EXIT BACK", COLOR_DIM);
+}
+
+/* "LAT 26.1125 S", or "LAT 26 06.75 S" */
+static void pos_line(const Work *w, unsigned f, char *o)
+{
+	unsigned i, deg = f ? 3u : 2u;
+
+	o = ps(ps(o, f == w->pe_fld ? ">" : " "), f ? "LON " : "LAT ");
+	for (i = 0; i < deg + 4u; i++) {
+		if (i == deg)
+			*o++ = w->pe_fmt ? ' ' : '.';
+		if (w->pe_fmt && i == deg + 2u)
+			*o++ = '.';
+		*o++ = i < w->pe_n[f] ? w->pe[f][i] : '_';
+	}
+	ps(ps(o, " "), f ? (w->pe_neg[1] ? "W" : "E") : w->pe_neg[0] ? "S" : "N");
+}
+
+static __attribute__((noinline)) void draw_pos(Work *w)
+{
+	char b[32];
+	unsigned f;
+
+	clr("POSITION", w->pe_fmt ? "MIN" : "DEG");
+	pr(0, w->pe_fmt ? "DEGREES AND MINUTES" : "DECIMAL, AS IN MAPS", COLOR_NOTICE);
+	for (f = 0; f < 2u; f++) {
+		pos_line(w, f, b);
+		pr((int)f + 2, b, f == w->pe_fld ? COLOR_RX : COLOR_TEXT);
+	}
+	pr(5, !w->pe_bad ? "" : w->pe_bad == 1u ? "OUT OF RANGE" : w->pe_fld ? "DEGREES: 3 DIGITS" : "DEGREES: 2 DIGITS", COLOR_TX);
+	pr(6, w->pe_fld ? "UP/DN  EAST OR WEST" : "UP/DN  NORTH / SOUTH", COLOR_DIM);
+	pr(7, "* ERASE", COLOR_DIM);
+	pr(8, w->pe_fmt ? "A/B  DECIMAL" : "A/B  WITH MINUTES", COLOR_DIM);
+	pr(9, w->pe_fld ? "MENU OK    EXIT DROP" : "MENU NEXT  EXIT DROP", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_set(Work *w)
 {
 	static const char AGAIN[3][22] = { "ENDS THE CONNECTION", "AND WAITS FOR THE", "PHONE AGAIN." };
-	unsigned r;
-	char b[48];
+	unsigned r, first = set_first(w->set_row), end = set_end(w->set_row);
+	char b[64];
 
-	clr(w->set_row < SET_ROWS ? "SETUP(1/2)" : w->set_row < SET_REPLY ? "SETUP(2/2)" : "REPLIES",
-	    link_name(w));                     /* 10 characters leave room for the link's 4 */
-	if (w->set_row == SET_QUICK && w->ed_on) {   /* 0 on it: asked first, five texts would be gone (2.40) */
-		pr(0, "3 QUICK REPLIES", COLOR_WAIT);
+	clr(first == 0u ? "SETUP(1/2)" : first == SET_PAGE2 ? "SETUP(2/2)" : "REPLIES", link_name(w));   /* 10 characters leave room for the link's 4 */
+	if (w->ed_on && w->set_row == SET_QUICK) {   /* 0 on it: asked first, five texts would be gone (2.40) */
+		pr(0, "6 QUICK REPLIES", COLOR_WAIT);
 		pr(2, "ALL FIVE BACK TO THE", COLOR_TEXT);
 		pr(3, "DEFAULT?", COLOR_TEXT);
 		pr(7, "THE ONES YOU WROTE", COLOR_FILTER);
@@ -2525,50 +2681,44 @@ static __attribute__((noinline)) void draw_set(Work *w)
 		pr(9, "MENU YES     EXIT NO", COLOR_DIM);
 		return;
 	}
-	if (w->set_row == SET_RESTART && w->ed_on) {
-		pr(0, "4 BT RESTART", COLOR_WAIT);
+	if (w->ed_on && w->set_row == SET_RESTART) {
+		pr(0, "9 BT RESTART", COLOR_WAIT);
+		if (!w->ble)
+			pr(2, "BT IS OFF (PAGE 1)", COLOR_WAIT);
 		for (r = 0; r < 3u; r++)
 			pr((int)r + 6, AGAIN[r], COLOR_FILTER);
 		pr(9, "MENU START EXIT BACK", COLOR_DIM);
 		return;
 	}
-	if (w->set_row >= SET_ROWS) {
-		unsigned first = w->set_row < SET_REPLY ? SET_CALL : SET_REPLY, end = w->set_row < SET_REPLY ? SET_REPLY : SET_ALL;
+	if (w->ed_on && w->set_row == SET_POS) {
+		draw_pos_row(w);
+		return;
+	}
+	if (w->ed_on) {
+		draw_open(w);
+		return;
+	}
+	for (r = first; r < end; r++) {
+		char line[22], *o = b;
 
-		for (r = first; r < end; r++) {
-			char line[22], *o = b;
-
-			*o++ = r == w->set_row ? '>' : ' ';
-			o = ps(pi(o, (int)(r - first) + 1), " ");
+		*o++ = r == w->set_row ? '>' : ' ';
+		if (r >= SET_REPLY) {
+			ps(ps(pi(o, (int)(r - first) + 1), " "), w->reply[r - SET_REPLY]);
+		} else {
+			o = set_name(o, r, r == SET_RESTART || r == SET_QUICK ? 0u : r == SET_TONES && w->rxtone > 1u ? 9u : 10u);
 			if (r == SET_CALL)
-				ps(ps(o, "CALL    "), w->own_call[0] ? w->own_call : "NOT SET");
-			else if (r == SET_BTEXT && !w->bcn_len)
-				ps(o, "BEACON  NO POS.");
+				ps(o, w->own_call[0] ? w->own_call : "NOT SET");
+			else if (r == SET_POS)
+				(void)pos_from(w, o);
 			else if (r == SET_BTEXT)
-				(void)aprspos_comment(w->bcn_frame, w->bcn_len, ps(o, "BEACON  "), 10);
-			else if (r == SET_QUICK)
-				ps(o, "QUICK REPLIES");
-			else if (r == SET_RESTART)
-				ps(o, "BT RESTART");
-			else
-				ps(o, w->reply[r - SET_REPLY]);
-			upstr(b);
-			line_put(line, b);
-			pr((int)(r - first), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
+				ps(o, w->bcn_text[0] ? w->bcn_text : "NONE");
+			else if (set_valued(r))
+				(void)set_value(o, r, set_get(w, r));
 		}
-		pr(9, first == SET_CALL ? "0 DEFAULT   A/B PAGE" : "0 DEFAULT  EXIT BACK", COLOR_DIM);
-		return;
+		line_put(line, b);
+		pr((int)(r - first), line, r == w->set_row ? COLOR_RX : COLOR_TEXT);
 	}
-	if (!w->ed_on) {
-		for (r = 0; r < SET_ROWS; r++) {
-			b[0] = r == w->set_row ? '>' : ' ';
-			(void)set_value(set_name(b + 1, r, w->rxtone > 1u && r == SET_TONES ? 9 : 10), r, set_get(w, r));
-			pr((int)r, b, r == w->set_row ? COLOR_RX : COLOR_TEXT);
-		}
-		pr(9, "0 DEFAULT   A/B PAGE", COLOR_DIM);
-		return;
-	}
-	draw_open(w);
+	pr(9, first == SET_REPLY ? "0 DEFAULT  EXIT BACK" : "0 DEFAULT   A/B PAGE", COLOR_DIM);
 }
 
 static __attribute__((noinline)) void draw_test(Work *w, int anew)
@@ -2760,7 +2910,7 @@ static uint16_t msg_color(const Msg *m)
 	return m->state == OUT_ACK ? COLOR_RX : m->state == OUT_WAIT ? COLOR_NOTICE : m->state == OUT_LOST ? COLOR_WAIT : COLOR_TX;
 }
 
-/* The list (2.33): who, for the radio or the phone or sent from here, and how long ago. Sent ones have the color of their
+/* The list (2.33): who, received or sent from here, and how long ago. Sent ones have the color of their
  * fate: yellow under way, green acknowledged, orange no ack after the last try, red refused. Unread ones are blue and say NEW
  * instead (0.2). */
 static __attribute__((noinline)) void draw_messages(Work *w)
@@ -2777,22 +2927,17 @@ static __attribute__((noinline)) void draw_messages(Work *w)
 			ps(t, m->state == OUT_ACK ? "ACK" : m->state == OUT_LOST ? "NOACK" : m->state == OUT_REJ ? "REJ" : "TX1/4");
 		if (m->kind == MSG_SENT && m->state == OUT_WAIT)
 			t[2] = (char)('0' + m->tries);
-		put_cols(b, r == w->msg_sel, m->call, m->kind == MSG_SENT ? t : m->unread ? "NEW" : m->kind == MSG_PHONE ? "PHONE" :
-			 two_calls(w) ? "RADIO" : "IN", a);
+		put_cols(b, r == w->msg_sel, m->call, m->kind == MSG_SENT ? t : m->unread ? "NEW" : "IN", a);
 		pr((int)r, b, msg_color(m));
 	}
 	if (!w->nmsg) {
 		pr(0, "NO MESSAGES YET", COLOR_TEXT);
 		if (w->own_call[0]) {
-			ps(ps(b, "RADIO "), w->own_call);
+			ps(ps(b, "FOR "), w->own_call);
 			pr(2, b, COLOR_RX);
 		} else {
 			pr(2, "NO CALLSIGN YET:", COLOR_WARN);
-			pr(3, "* SETUP, A/B, 1", COLOR_WARN);
-		}
-		if (two_calls(w)) {
-			ps(ps(b, "PHONE "), w->phone_call);
-			pr(3, b, COLOR_RX);
+			pr(3, "* SETUP, 1", COLOR_WARN);
 		}
 		pi(ps(b, "FOR OTHERS: "), w->nother);
 		pr(5, b, COLOR_FILTER);
@@ -2818,7 +2963,7 @@ static __attribute__((noinline)) void draw_read(Work *w)
 	put_age(ps(ps(ps(b, sent ? "TO " : "FROM "), m->call), " "), m->ms);
 	pr(0, b, COLOR_RX);
 	if (!sent) {
-		ps(ps(ps(b, "TO "), m->to), m->kind == MSG_PHONE ? " PHONE" : two_calls(w) ? " RADIO" : "");
+		ps(ps(b, "TO "), m->to);
 		pr(1, b, COLOR_FILTER);
 	} else {
 		if (m->state == OUT_WAIT)
@@ -2860,6 +3005,7 @@ static __attribute__((noinline)) void draw_type(Work *w)
 	case TY_TEXT: clr("MESSAGE", TEXT_ModeName(&w->te)); ps(ps(b, "TO "), w->out_new); pr(0, b, COLOR_RX); break;
 	case TY_CALL: clr("CALLSIGN", TEXT_ModeName(&w->te)); pr(0, "YOURS, WITH SSID", COLOR_RX); break;
 	case TY_BCN:  clr("BEACON", TEXT_ModeName(&w->te)); pr(0, "TEXT OF THE BEACON", COLOR_RX); break;
+	case TY_GRID: clr("LOCATOR", TEXT_ModeName(&w->te)); pr(0, "6 OR 8, AS GG53CV", COLOR_RX); break;
 	default:
 		clr("REPLIES", TEXT_ModeName(&w->te));
 		pi(ps(b, "QUICK REPLY "), w->ty_what - TY_REPLY + 1);
@@ -2871,7 +3017,7 @@ static __attribute__((noinline)) void draw_type(Work *w)
 		ps(o, "_");
 	pr_wrap(1, 3, b, COLOR_TEXT);
 	if (w->ty_bad) {
-		pr(4, w->ty_what == TY_CALL ? "NOT A CALLSIGN" : "NOTHING TYPED", COLOR_WARN);
+		pr(4, w->ty_what == TY_CALL ? "NOT A CALLSIGN" : w->ty_what == TY_GRID ? "NOT A LOCATOR" : "NOTHING TYPED", COLOR_WARN);
 	} else {
 		pi(ps(pi(b, w->te.len), "/"), w->te.max);
 		pr(4, b, COLOR_FILTER);
@@ -2969,6 +3115,8 @@ static __attribute__((noinline)) void draw_home(Work *w, int force)
 	} else if (u) {
 		ps(pi(l[7], (int)u), u > 1u ? " NEW MESSAGES" : " NEW MESSAGE");
 		c[7] = COLOR_INFO;
+	} else if (!bcn_ready(w)) {
+		ps(l[7], w->own_call[0] ? "SET POS.: * THEN 2" : "SET CALL: * THEN 1");
 	} else if (w->test_on || w->mute) {
 		ps(ps(l[7], w->test_on ? "RX TEST " : ""), w->mute ? "MUTE" : "");
 		c[7] = COLOR_FILTER;
@@ -3091,6 +3239,8 @@ static void draw(Work *w, int force)
 				draw_reply(w);
 			else if (w->view == VIEW_TYPE)
 				draw_type(w);
+			else if (w->view == VIEW_POS)
+				draw_pos(w);
 			else
 				draw_messages(w);
 			w->view_drawn = w->view;
@@ -3117,34 +3267,48 @@ static void draw(Work *w, int force)
 		}
 	}
 	line_put(lines[0], b);
-	o = ps(ps(ps(b, "RX"), TONE_TAG[w->rxtone]), w->rxtone < 2u ? "HZ" : "");   /* no room for it after a + */
+	o = ps(b, w->audio ? "INPUT AUDIO" : "RX");
+	if (!w->audio)                             /* no room for HZ after a + */
+		o = ps(ps(o, TONE_TAG[w->rxtone]), w->rxtone < 2u ? "HZ" : "");
 	if (w->bcn_mode)
 		ps(ps(o, " BCN"), BCN_TAG[w->bcn_mode & 3u]);
 	line_put(lines[1], b);
-	o = ps(b, "FILTER ");
-	o = ps(o, SET_TAG[w->rxset]);
-	if (o + (w->test_on ? 5 : 0) + (w->mute ? 5 : 0) > b + 20) {   /* no room for its whole name */
-		o = b + 8;
-		*o = 0;
+	if (w->audio) {                            /* how loud the last transmission was, and what the system had to make up */
+		uint32_t n = WIRE_Count(), f = WIRE_Filled();
+
+		while (n > 4000000u) {
+			n >>= 1;
+			f >>= 1;
+		}
+		f = n ? f * 1000u / n : 0u;
+		o = pi(ps(b, "LEVEL "), (int)w->au_level * 4);
+		o = pi(ps(o, " LOST "), (int)(f / 10u));
+		*o++ = '.';
+		*o++ = (char)('0' + f % 10u);
+		ps(o, "%");
+	} else {
+		o = ps(b, "FILTER ");
+		o = ps(o, SET_TAG[w->rxset]);
+		if (o + (w->test_on ? 5 : 0) + (w->mute ? 5 : 0) > b + 20) {   /* no room for its whole name */
+			o = b + 8;
+			*o = 0;
+		}
+		if (w->test_on)
+			o = ps(o, " TEST");
+		if (w->mute)
+			ps(o, " MUTE");
 	}
-	if (w->test_on)
-		o = ps(o, " TEST");
-	if (w->mute)
-		ps(o, " MUTE");
 	line_put(lines[2], b);
 	o = pi(ps(b, "TXD"), w->kiss.txdelay_ms);
 	o = kv(o, 'P', w->kiss.persist);
-	o = pi(ps(o, " SLOT"), w->kiss.slot_ms);
-	if (w->kiss.fullduplex)
-		ps(o, " FD");
+	pi(ps(o, " SLOT"), w->kiss.slot_ms);
 	line_put(lines[3], b);
 	o = pi(ps(b, "RX "), w->nrx);
 	o = pi(ps(o, " TX "), w->ntx);
 	pi(ps(o, " DENY "), w->ndeny);
 	line_put(lines[4], b);
-	o = pi(ps(b, "ERR"), w->nbad);            /* bad FCS, mended (2.11), kept for the phone */
-	o = pi(ps(o, " FIX"), w->nmend);
-	pi(ps(o, " BUF"), w->cache.count);
+	o = pi(ps(b, "ERR "), w->nbad);           /* bad FCS, mended (2.11) */
+	pi(ps(o, " FIX "), w->nmend);
 	line_put(lines[5], b);
 	line_put(lines[6], w->last[0] ? w->last : "NO STATION YET");
 	{
@@ -3271,13 +3435,12 @@ static void step_freq(Work *w, int up)
  * receiver is started again. Starting it programs the modem anew and empties its RX FIFO, so a narrow
  * channel, a CTCSS/DCS tone or a half-read packet cannot keep it from receiving. */
 
-
 static void behind(bool run)
 {
 	if (!s_w)
 		return;
 	if (!run) {
-		disarm(s_w);
+		shut(s_w);
 		return;
 	}
 	ensure(s_w);
@@ -3307,13 +3470,13 @@ static void enter(void)
 		kiss_gatt_init(&w->gatt, gRadioName);
 		w->adv_len = (uint8_t)kiss_adv(w->adv);
 		w->addrmode = 2;
+		w->ble = BLE_ON;
 		set_text(w->why, sizeof w->why, "READY");
 		set_default(w);
 		w->out_no = (uint16_t)(Random(256) * 3u);  /* not the numbers of the last time, which the others may still know */
 		load_mode(w);
 		w->bcn_ms = gAppsUptimeMs;
 		s_w = w;
-		arm(w);
 	}
 	if (s_w) {
 		if (preset_of(gVfo.freq) < 0)
@@ -3324,7 +3487,7 @@ static void enter(void)
 
 static void type_start(Work *w, unsigned what, const char *text)
 {
-	static const uint8_t MAX[5] = { 9u, TEXT_MAX, 9u, BTEXT_MAX, REPLY_MAX };
+	static const uint8_t MAX[6] = { 9u, TEXT_MAX, 9u, BTEXT_MAX, 8u, REPLY_MAX };
 	unsigned kind = what < TY_REPLY ? what : TY_REPLY;
 
 	set_text(w->ty, MAX[kind] + 1u, text);
@@ -3334,7 +3497,17 @@ static void type_start(Work *w, unsigned what, const char *text)
 		w->ty_from = w->view;
 	w->view = VIEW_TYPE;
 	w->view_dirty = 1;
-	TEXT_Start(&w->te, w->ty, MAX[kind], kind == TY_TO || kind == TY_CALL ? TEXT_CALL : TEXT_FREE);
+	TEXT_Start(&w->te, w->ty, MAX[kind], kind == TY_TO || kind == TY_CALL || kind == TY_GRID ? TEXT_CALL : TEXT_FREE);
+}
+
+/* A position given here. The phone's next one takes its place. */
+static void pos_typed(Work *w, int32_t lat, int32_t lon)
+{
+	w->own_lat = lat;
+	w->own_lon = lon;
+	w->own_known = POS_TYPED;
+	w->own_dirty = 1;
+	say(w, "POSITION SET", 0);
 }
 
 /* A message to that callsign, or to one typed first. */
@@ -3373,18 +3546,19 @@ static int type_done(Work *w)
 	case TY_CALL:
 		if (n && !aprspos_call_ok(w->ty))
 			return 0;
-		w->call_own = n != 0u;
-		set_text(w->own_call, sizeof w->own_call, n ? w->ty : w->phone_call);
-		if (n)
-			bcn_mine(w);
-		else if (w->phone_call[0] && w->bcn_len)
-			(void)aprspos_set_source(w->bcn_frame, w->bcn_len, w->phone_call);
+		set_text(w->own_call, sizeof w->own_call, w->ty);
 		break;
 	case TY_BCN:
-		w->bcn_own = 1;
 		set_text(w->bcn_text, sizeof w->bcn_text, w->ty);
-		bcn_mine(w);
 		break;
+	case TY_GRID: {
+		int32_t lat, lon;
+
+		if (!aprspos_from_grid(w->ty, &lat, &lon))
+			return 0;
+		pos_typed(w, lat, lon);
+		break;
+	}
 	default:
 		set_text(w->reply[w->ty_what - TY_REPLY], REPLY_MAX + 1u, n ? w->ty : REPLY_DEF[w->ty_what - TY_REPLY]);
 		break;
@@ -3411,6 +3585,78 @@ static void type_key(Work *w, KEY_Code_t k)
 		break;
 	default:
 		break;
+	}
+}
+
+static int key_digit(KEY_Code_t k);
+
+/* Typing the position (0.3): two digits of latitude or three of longitude, then four, as a decimal fraction or as minutes. */
+static void pos_open(Work *w)
+{
+	w->view = VIEW_POS;
+	w->pe_fld = w->pe_bad = w->pe_n[0] = w->pe_n[1] = 0;
+	w->pe_neg[0] = w->own_known ? w->own_lat < 0 : 1u;
+	w->pe_neg[1] = w->own_known ? w->own_lon < 0 : 1u;
+}
+
+/* The field in hundredths of a minute; what was not typed is zero. Sets pe_bad. */
+static int32_t pos_field(Work *w, unsigned f)
+{
+	unsigned i, deg = f ? 3u : 2u, d = 0;
+	int32_t frac = 0, v;
+
+	if (w->pe_n[f] < deg) {
+		w->pe_bad = 2;
+		return 0;
+	}
+	for (i = 0; i < deg + 4u; i++) {
+		int c = i < w->pe_n[f] ? w->pe[f][i] - '0' : 0;
+
+		if (i < deg)
+			d = d * 10u + (unsigned)c;
+		else
+			frac = frac * 10 + c;
+	}
+	if (w->pe_fmt && frac >= 6000)
+		w->pe_bad = 1;
+	v = (int32_t)d * 6000 + (w->pe_fmt ? frac : (frac * 3 + 2) / 5);
+	if (v > (f ? 180 : 90) * 6000)
+		w->pe_bad = 1;
+	return w->pe_neg[f] ? -v : v;
+}
+
+static void pos_key(Work *w, KEY_Code_t k)
+{
+	unsigned f = w->pe_fld, max = f ? 7u : 6u;
+	int dig = key_digit(k);
+
+	w->view_dirty = 1;
+	w->pe_bad = 0;
+	if (k == KEY_EXIT) {
+		w->view = VIEW_SET;
+	} else if (k == KEY_AB) {                  /* the same digits would mean another place */
+		w->pe_fmt = !w->pe_fmt;
+		w->pe_fld = w->pe_n[0] = w->pe_n[1] = 0;
+	} else if (k == KEY_UP || k == KEY_DOWN) {
+		w->pe_neg[f] = !w->pe_neg[f];
+	} else if (k == KEY_STAR) {
+		if (w->pe_n[f])
+			w->pe_n[f]--;
+		else
+			w->pe_fld = 0;             /* back to the latitude */
+	} else if (dig >= 0 && w->pe_n[f] < max) {
+		w->pe[f][w->pe_n[f]++] = (char)('0' + dig);
+	} else if (k == KEY_MENU) {
+		int32_t v = pos_field(w, f);
+
+		if (w->pe_bad)
+			return;
+		if (!f) {
+			w->pe_fld = 1;
+			return;
+		}
+		pos_typed(w, pos_field(w, 0), v);
+		w->view = VIEW_SET;
 	}
 }
 
@@ -3498,13 +3744,13 @@ static void choose_units(Work *w, unsigned units)
 		set_text(w->last, sizeof w->last, text);
 }
 
-/* The Bluetooth address: the link ends and the radio is found anew under the other one. */
-static int choose_addr(Work *w, unsigned mode)
+static void choose_addr(Work *w, unsigned mode)
 {
 	w->addrmode = (uint8_t)(mode % 3u);
-	drop_link(w);
-	BT_Raw(false);
-	return arm(w);
+	if (gBtRaw.own == w) {
+		drop_link(w);
+		disarm(w);                         /* ensure() puts it on again */
+	}
 }
 
 static int key_digit(KEY_Code_t k)
@@ -3545,6 +3791,8 @@ static int set_put(Work *w, unsigned row, unsigned v)
 			return 1;
 		if (row == SET_TONES) {
 			if (v == RX_TONES) {
+				if (w->rxin == IN_AUDIO)   /* the test is of the chip */
+					return 0;
 				test_start(w);
 				w->view = VIEW_TEST;
 			} else {
@@ -3552,18 +3800,30 @@ static int set_put(Work *w, unsigned row, unsigned v)
 			}
 			return 1;
 		}
-		if (row == SET_FILTER)
+		if (row == SET_FILTER) {
 			rx_choose(w, v, w->rxtone);
-		else if (row == SET_BEACON)
+		} else if (row == SET_BEACON) {
 			choose_beacon(w, v);
-		else if (row == SET_UNITS)
+		} else if (row == SET_UNITS) {
 			choose_units(w, v);
-		else if (row == SET_ADDR)
-			(void)choose_addr(w, 2u - v);
-		else {
+		} else if (row == SET_ADDR) {
+			choose_addr(w, 2u - v);
+		} else if (row == SET_INPUT) {
+			if (v == IN_AUDIO && !rxa())
+				return 0;
+			if (w->test_on)
+				test_end(w, w->test_back);
+			w->rxin = (uint8_t)v;      /* ensure() changes over */
+			w->au_fail = 0;
+		} else if (row == SET_BLE) {
+			w->ble = (uint8_t)v;
+			w->ble_done = 0;
+		} else if (row == SET_ICON) {
+			w->icon = (uint8_t)v;
+		} else {
 			w->mute = (uint8_t)v;
-			w->own_dirty = 1;
 		}
+		w->own_dirty = 1;
 		return 1;
 	}
 	set_apply(w);
@@ -3574,21 +3834,18 @@ static int set_put(Work *w, unsigned row, unsigned v)
 static void set_open(Work *w, unsigned row)
 {
 	w->set_row = (uint8_t)row;
-	if (row >= SET_ROWS) {
+	if (!set_valued(row)) {
 		if (row == SET_CALL) {
 			type_start(w, TY_CALL, w->own_call);
+		} else if (row == SET_BTEXT) {
+			type_start(w, TY_BCN, w->bcn_text);
 		} else if (row == SET_QUICK) {
 			w->set_row = SET_REPLY;
-		} else if (row == SET_RESTART) {
-			w->ed_on = 1;              /* what it does, and MENU does it */
+		} else if (row == SET_RESTART || row == SET_POS) {
+			w->ed_on = 1;
+			w->ed_val = 0;
 		} else if (row >= SET_REPLY) {
 			type_start(w, TY_REPLY + row - SET_REPLY, w->reply[row - SET_REPLY]);
-		} else if (w->bcn_len) {
-			char b[BTEXT_MAX + 1u];
-
-			(void)aprspos_comment(w->bcn_frame, w->bcn_len, b, sizeof b);
-			upstr(b);
-			type_start(w, TY_BCN, b);
 		}
 		return;
 	}
@@ -3619,57 +3876,75 @@ static void set_step_val(Work *w, int up)
 	w->ed_n = 0;
 }
 
-/* 0 on a text: the callsign and the beacon's text come from the phone again, a reply is the app's own. */
+/* 0 on a text: none, or the app's own replies. */
 static void text_default(Work *w, unsigned row)
 {
-	if (row == SET_CALL) {
-		w->call_own = 0;
-		if (w->phone_call[0]) {
-			set_text(w->own_call, sizeof w->own_call, w->phone_call);
-			if (w->bcn_len)
-				(void)aprspos_set_source(w->bcn_frame, w->bcn_len, w->phone_call);
-		}
-	} else if (row == SET_BTEXT) {
-		w->bcn_own = 0;                    /* the text goes with the phone's next position */
-	} else if (row == SET_QUICK) {             /* all five */
+	if (row == SET_BTEXT)
+		w->bcn_text[0] = 0;
+	else if (row == SET_QUICK)                 /* all five */
 		memcpy(w->reply, REPLY_DEF, sizeof w->reply);
-	} else if (row < SET_REPLY) {
-		return;
-	} else {
+	else if (row >= SET_REPLY)
 		set_text(w->reply[row - SET_REPLY], REPLY_MAX + 1u, REPLY_DEF[row - SET_REPLY]);
-	}
+	else
+		return;
 	w->own_dirty = 1;
 }
 
-/* Returns 1 when the screen is left. */
+/* Keys in the list. Returns 1 when the setup is left. */
+static int set_list_key(Work *w, KEY_Code_t k, int dig)
+{
+	unsigned first = set_first(w->set_row), n = set_end(w->set_row) - first;
+	int replies = first == SET_REPLY;
+
+	if (k == KEY_STAR || (k == KEY_EXIT && !replies))
+		return 1;
+	if (k == KEY_EXIT || (k == KEY_AB && replies))
+		w->set_row = SET_QUICK;
+	else if (k == KEY_UP || k == KEY_DOWN)
+		w->set_row = (uint8_t)(first + (w->set_row - first + (k == KEY_UP ? n - 1u : 1u)) % n);
+	else if (k == KEY_AB)
+		w->set_row = first ? 0u : SET_PAGE2;
+	else if (k == KEY_MENU)
+		set_open(w, w->set_row);
+	else if (dig == 0 && w->set_row == SET_QUICK)
+		w->ed_on = 1;                      /* asks first */
+	else if (dig == 0 && set_valued(w->set_row))
+		(void)set_put(w, w->set_row, set_def(w->set_row));
+	else if (dig == 0)
+		text_default(w, w->set_row);
+	else if (dig > 0 && dig <= (int)n)
+		set_open(w, first + (unsigned)dig - 1u);
+	return 0;
+}
+
+/* The position's row: a way to give one, or none any more. */
+static void pos_row_key(Work *w, KEY_Code_t k, int dig)
+{
+	if (k == KEY_EXIT) {
+		w->ed_on = 0;
+	} else if (k == KEY_UP || k == KEY_DOWN) {
+		w->ed_val = (uint16_t)((w->ed_val + (k == KEY_UP ? 2u : 1u)) % 3u);
+	} else if (dig >= 1 && dig <= 3) {
+		w->ed_val = (uint16_t)(dig - 1);
+	} else if (k == KEY_MENU && w->ed_val == 0u) {
+		pos_open(w);
+	} else if (k == KEY_MENU && w->ed_val == 1u) {
+		type_start(w, TY_GRID, "");
+	} else if (k == KEY_MENU) {
+		w->own_known = POS_NONE;
+		w->own_dirty = 1;
+	}
+}
+
+/* Returns 1 when the setup is left. */
 static int set_key(Work *w, KEY_Code_t k)
 {
-	static const uint16_t DEF[SET_ROWS] = { TXD_DEF, P_DEF, SLOT_DEF };
 	int dig = key_digit(k), up = k == KEY_UP;
 
-	if (!w->ed_on) {
-		unsigned first = w->set_row >= SET_REPLY ? SET_REPLY : 0, n = first ? REPLIES : SET_REPLY;
-
-		if (k == KEY_STAR || (k == KEY_EXIT && !first))
-			return 1;
-		if (k == KEY_EXIT || (k == KEY_AB && first))
-			w->set_row = SET_QUICK;
-		else if (k == KEY_UP || k == KEY_DOWN)
-			w->set_row = (uint8_t)(first + (w->set_row - first + (up ? n - 1u : 1u)) % n);
-		else if (k == KEY_AB)
-			w->set_row = w->set_row < SET_ROWS ? SET_CALL : 0;
-		else if (k == KEY_MENU)
-			set_open(w, w->set_row);
-		else if (dig == 0 && w->set_row == SET_QUICK)
-			w->ed_on = 1;              /* asks first */
-		else if (dig == 0 && w->set_row >= SET_ROWS)
-			text_default(w, w->set_row);
-		else if (dig == 0)
-			(void)set_put(w, w->set_row, DEF[w->set_row]);
-		else if (dig > 0 && w->set_row < SET_ROWS)
-			set_open(w, (unsigned)dig - 1u);
-		else if (dig > 0 && dig <= (int)(first ? REPLIES : SET_REPLY - SET_CALL))
-			set_open(w, (first ? first : SET_CALL) + (unsigned)dig - 1u);
+	if (!w->ed_on)
+		return set_list_key(w, k, dig);
+	if (w->set_row == SET_POS) {
+		pos_row_key(w, k, dig);
 		return 0;
 	}
 	if (w->set_row == SET_QUICK) {
@@ -3680,7 +3955,8 @@ static int set_key(Work *w, KEY_Code_t k)
 		return 0;
 	}
 	if (w->set_row == SET_RESTART) {
-		if (k == KEY_MENU) {
+		if (k == KEY_MENU && w->ble) {
+			w->ble_done = 0;
 			drop_link(w);
 			if (arm(w))
 				say(w, "WAITING FOR PHONE", 0);
@@ -3700,7 +3976,7 @@ static int set_key(Work *w, KEY_Code_t k)
 	} else if (k == KEY_UP || k == KEY_DOWN) {
 		set_step_val(w, up);
 	} else if (dig == 0 && (set_count(w->set_row) || !w->ed_n)) {
-		w->ed_val = DEF[w->set_row];       /* no value starts with 0: the default, for MENU to take (2.39) */
+		w->ed_val = (uint16_t)set_def(w->set_row);   /* no value starts with 0: the default, for MENU to take (2.39) */
 	} else if (set_count(w->set_row)) {
 		if (dig > 0 && dig <= (int)set_count(w->set_row))
 			w->ed_val = (uint16_t)(dig - 1);
@@ -3785,10 +4061,9 @@ static void sub_key(Work *w, KEY_Code_t k)
 		if (k == KEY_EXIT || k == KEY_AB || dig == 7) {
 			w->view = VIEW_MAIN;
 		} else if (dig == 0) {
-			w->nrx = w->ntx = w->ndeny = w->nmiss = w->nbad = w->nmend = 0;
+			w->nrx = w->ntx = w->ndeny = w->nbad = w->nmend = 0;
 			memset(w->nheard, 0, sizeof w->nheard);
 			memset(w->nok, 0, sizeof w->nok);
-			w->kiss.drops = w->kiss.ignored = 0;
 			say(w, "CLEARED", 0);
 		}
 		return;
@@ -3867,6 +4142,11 @@ static AppsResult_t key(KEY_Code_t k)
 			type_key(s_w, k);
 		return APPS_STAY;
 	}
+	if (s_w && s_w->view == VIEW_POS) {
+		if (!KEY_IS_LONG(k))
+			pos_key(s_w, k);
+		return APPS_STAY;
+	}
 	if (s_w && s_w->view == VIEW_TEST) {
 		if (!KEY_IS_LONG(k))
 			test_key(s_w, k);
@@ -3900,9 +4180,8 @@ static AppsResult_t key(KEY_Code_t k)
 	if (k == KEY_EXIT) {
 		if (!s_w)
 			return APPS_EXIT;
-		/* With a phone connected, an automatic beacon that has a position to send, or RX TEST, the app goes on
-		 * in the background; otherwise it closes (2.13, 2.14, 2.29). */
-		s_w->bye = s_w->up ? BYE_STAY : s_w->bcn_mode && s_w->bcn_len ? BYE_BEACON : s_w->test_on ? BYE_TEST : BYE_CLOSE;
+		/* An automatic beacon that can go out, or RX TEST, goes on in the background; otherwise the app closes (0.3). */
+		s_w->bye = s_w->bcn_mode && bcn_ready(s_w) ? BYE_BEACON : s_w->test_on ? BYE_TEST : BYE_CLOSE;
 		s_w->bye_drawn = 0;
 		s_w->bye_ms = gAppsUptimeMs;
 		return APPS_STAY;
@@ -3979,21 +4258,27 @@ static void draw_bye(Work *w)
 
 	clr("APRS", "");
 	if (w->bye == BYE_CLOSE) {
-		pr(3, "NO CONNECTION", COLOR_WARN);
-		if (w->bcn_mode)                   /* on, but it never had a position to send */
-			pr(4, "BEACON: NO POSITION", COLOR_WARN);
-		pr(6, "CLOSING THE APP", COLOR_TEXT);
-		pr(7, "BLUETOOTH LINK OFF", COLOR_TEXT);
+		pr(3, "CLOSING THE APP", COLOR_TEXT);
+		if (w->bcn_mode) {                 /* on, but it has nothing to send */
+			pr(5, "BEACON NOT SENT:", COLOR_WARN);
+			pr(6, w->own_call[0] ? "NO POSITION" : "NO CALLSIGN", COLOR_WARN);
+		} else {
+			pr(5, "WITH AUTO BEACON ON", COLOR_DIM);
+			pr(6, "(KEY 5) IT GOES ON", COLOR_DIM);
+			pr(7, "IN THE BACKGROUND", COLOR_DIM);
+		}
 	} else {
 		if (w->bye == BYE_BEACON)
 			ps(ps(b, "AUTO BEACON "), BCN_TAG[w->bcn_mode & 3u]);
 		else
-			ps(b, w->bye == BYE_TEST ? "RX TEST IS ON" : "PHONE CONNECTED");
+			ps(b, "RX TEST IS ON");
 		pr(3, b, COLOR_RX);
 		if (w->test_on && w->bye != BYE_TEST)
 			pr(4, "RX TEST IS ON", COLOR_RX);
 		pr(5, "GOING ON IN THE", COLOR_TEXT);
 		pr(6, "BACKGROUND", COLOR_TEXT);
+		if (w->audio)
+			pr(7, "INPUT THERE: CHIP", COLOR_FILTER);
 		put_freq(ps(b, "TX ONLY ON "), gVfo.freq);
 		pr(8, b, COLOR_DIM);
 	}
@@ -4027,7 +4312,7 @@ static AppsResult_t tick(bool full)
 	return APPS_STAY;
 }
 
-/* Closed only when EXIT was pressed without a connection or an automatic beacon. Any other way out (the system starting the app again behind
+/* Closed only when EXIT was pressed without an automatic beacon. Any other way out (the system starting the app again behind
  * another one, MODULATION set to it) goes on in the background as before. */
 static void leave(void)
 {
@@ -4036,13 +4321,13 @@ static void leave(void)
 	if (!w)
 		return;
 	TEXT_End();
-	if (w->view == VIEW_TYPE)
-		w->view = w->ty_from;
+	if (w->view == VIEW_TYPE || w->view == VIEW_POS)
+		w->view = w->view == VIEW_TYPE ? w->ty_from : VIEW_SET;
 	w->home_freq = gVfo.freq;
 	w->behind = 1;
 	if (w->bye != BYE_CLOSE && APP_Background(behind))
 		return;
-	disarm(w);
+	shut(w);
 	s_w = 0;
 	free(w);
 }

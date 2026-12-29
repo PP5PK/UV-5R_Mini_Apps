@@ -1,22 +1,35 @@
 # APRS
 
-APRS on the UV-5R Mini, with or without a phone: the stations heard, beacons, and messages that are read and written on the
-radio. With a phone it is also a Bluetooth KISS TNC, so an app such as APRSdroid sends and receives through the radio. It needs
-system 1.0.27 or newer.
+APRS on the UV-5R Mini by itself: the stations heard, beacons, and messages that are read and written on the radio. No phone
+is needed. One can give its GPS position over Bluetooth, or the position is typed and Bluetooth stays off. It needs system
+1.0.27 or newer.
 
 It goes on from [APRS KISS](../aprs_kiss) 2.40, which stays as it is. That one is based on
 [APRS KISS 2.0](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps/tree/main/aprs_kiss) by
 [@runestone74](https://github.com/runestone74), from [UV-5R-Mini-Apps](https://github.com/MegaTheLEGEND/UV-5R-Mini-Apps). The
-receive method is that of TNC BLE by [@jpontius](https://github.com/jpontius).
+receive method of the input CHIP is that of TNC BLE by [@jpontius](https://github.com/jpontius).
 
-It is another app than APRS KISS for the radio: the settings of APRS KISS are not taken over.
+**Since 0.3 it is not a TNC any more.** What is heard does not go to the phone, and what the phone sends is not transmitted. To
+use APRSdroid through the radio, install [APRS KISS](../aprs_kiss). Settings saved by 0.1 and 0.2 are taken over.
 
-## Set up APRSdroid
+## To start
 
-Tested with the [na7q fork](https://github.com/na7q/aprsdroid): protocol **TNC (KISS)**, connection **Bluetooth Low Energy**, no
-init string, frequency control off. Keep `BT ADDR` on `PUBLIC` in the app's setup.
+1. `*`, then 1: type your callsign with its SSID, such as `PP5PK-7`.
+2. In the same list, 2: your position. See below.
+3. EXIT, then 1 sends a beacon. 5 sends one every 10, 15 or 30 minutes.
 
-On the radio, set MODULATION to FM and BAT SAVE to OFF when the app runs in the background.
+## The position
+
+| Way | How |
+| --- | --- |
+| Coordinates | Two digits for the latitude or three for the longitude, then four more. As decimals like in map apps, `26.1125` and `049.8017`, or after A/B as minutes, `26 06.75` and `049 48.10`. UP / DOWN change between north and south, east and west. What is not typed counts as zero |
+| Grid locator | 6 characters such as `GG53CV`, the middle of a square of about 8 by 5 km in southern Brazil, or 8 for a tenth of that |
+| Phone | Over Bluetooth, from APRSdroid. The last position given counts, typed or from the phone |
+
+For the phone, use the [na7q fork](https://github.com/na7q/aprsdroid) of APRSdroid: protocol **TNC (KISS)**, connection
+**Bluetooth Low Energy**, no init string, frequency control off, and `BT ADDR` on `PUBLIC` in the radio's setup. The radio shows up
+as `UV5RKISS`. Send the position in APRSdroid: the radio keeps it and does not transmit it. If the radio has no callsign yet, it
+takes the phone's.
 
 ## Keys
 
@@ -45,69 +58,77 @@ puts the envelope in the top bar until the app is opened.
 ## Setup menu
 
 Press a row's number, or go to it with UP / DOWN and press MENU. Then change the value with UP / DOWN or type it, and press
-MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 puts the row back to
-its default: on the list at once, in an open row after MENU.
+MENU to confirm. EXIT drops the change; pressed again, it leaves the menu. 0 puts the row back to its default: on the list at
+once, in an open row after MENU. A/B changes the page.
 
-| Row | Values |
-| --- | --- |
-| 1 TXD | 100 to 1000 ms before the data |
-| 2 P | 1 to 255, the chance to transmit in each slot: 63 is 25% |
-| 3 SLOT | 10 to 500 ms between tries |
-| 4 FILTER | 1 normal, 2 no de-emphasis, 3 no audio filters, 4 less gain |
-| 5 TONES | 1 to 4: which tones to listen for. 5: RX TEST. See below |
-| 6 BEACON | off, 10, 15 or 30 minutes |
-| 7 UNITS | km, mi or nm |
-| 8 BT ADDR | public, static or private |
-| 9 MUTE | on: no sound on the APRS frequency, see below |
-
-A/B goes to the second page, and back.
+The first page is your station:
 
 | Row | What it is |
 | --- | --- |
-| 1 CALL | your callsign, such as `PP5PK-7`. By default it is the one the phone app sends with |
-| 2 BEACON | the text with the position, up to 43 characters. By default the phone's |
-| 3 QUICK REPLIES | a list of the five, up to 17 characters each |
-| 4 BT RESTART | ends the connection and waits for the phone again, after MENU |
+| 1 CALL | your callsign |
+| 2 POS. | your position, see above. It says if it was typed or came from the phone, and when |
+| 3 SYMBOL | walking, car, house, bike, camping or boat, on the maps of the others |
+| 4 TEXT | sent with the position, up to 43 characters |
+| 5 BEACON | off, 10, 15 or 30 minutes |
+| 6 REPLIES | the five quick replies, up to 17 characters each. 0 puts all five back, after a question |
+| 7 UNITS | km, mi or nm |
+| 8 BT | on, off, or once: off as soon as the phone gave a position, and on again the next time the app opens |
 
-0 on QUICK REPLIES puts all five back, after a question; inside its list only the marked one.
+The second one is the radio:
 
-A callsign or a text typed here is used in what the radio sends by itself. What the phone sends is not changed. The beacon
-still needs a position, so the phone has to send one once.
+| Row | Values |
+| --- | --- |
+| 1 INPUT | chip or audio, see below |
+| 2 TONES | 1 to 4: which tones the chip listens for. 5: RX TEST |
+| 3 FILTER | for the chip: 1 normal, 2 no de-emphasis, 3 no audio filters, 4 less gain |
+| 4 MUTE | for the chip: on, no sound on the APRS frequency, also with the app in the background. The input AUDIO is silent by itself |
+| 5 TXD | 100 to 1000 ms before the data |
+| 6 P | 1 to 255, the chance to transmit in each slot: 63 is 25% |
+| 7 SLOT | 10 to 500 ms between tries |
+| 8 BT ADDR | public, static or private |
+| 9 BT RESTART | ends the connection and waits for the phone again, after MENU |
 
-APRS on VHF uses 1200 and 2200 Hz. The receiver chip has no setting for that pair, only 1200/1800 and 1200/2400, and 2200
-is between the two. TONES picks one. The choices with a + use the filter that the chip's modem has for the other pair;
-this has nothing to do with the channel being wide or narrow. 1200/1800 is the default. TONES changes receive only:
-transmit is always 1200/2200. Which one decodes more has not been measured yet. The speed is a separate thing and is
-always 1200 bits/s; 9600 is not supported. The HEARD line counts each choice of FILTER and TONES on its own.
+## The two inputs
 
-### MUTE and the other VFO
+| | CHIP | AUDIO |
+| --- | --- | --- |
+| Who decodes | the radio chip's modem | the app, from the receiver's audio |
+| System | 1.0.27 or newer | one with RX AUDIO, which came after 1.0.28 |
+| Speaker | as usual | silent, key beeps too |
+| In the background | yes | no, CHIP takes over until the app is opened again |
 
-With MUTE on, the speaker is silent while the radio is on the APRS frequency, also with the app in the background. Another
-frequency sounds as usual. Packets are still decoded, and key beeps may go silent too.
+APRS uses 1200 and 2200 Hz. The chip has no setting for that pair, only 1200/1800 and 1200/2400: with the four choices of TONES
+it decoded 27 of 255 transmissions on one radio, 11%, and none was clearly better.
 
-The radio has one receiver, so it never hears two frequencies at once. Dual watch waits while the app is on the screen. In
-the background it runs, and packets are lost while the radio listens to the other side: turn it off for the best
-reception.
+AUDIO decodes the tones themselves. **It has not been tried on a radio yet.** In simulations it decoded all packets of a strong
+signal, and about 80% when 10 samples are lost every 100 ms, as Bluetooth can make happen. So it hears best with BT off or on once.
+The status screen shows how loud the last transmission was (LEVEL) and the part of the audio that was lost (LOST).
+
+The radio has one receiver, so it never hears two frequencies at once. Dual watch waits while the app is on the screen. In the
+background it runs, and packets are lost while the radio listens to the other side: turn it off for the best reception.
 
 ### RX TEST
 
-In the setup, press 5, 5 and MENU. The four choices take turns, a minute each, and the screen lists them with the best first:
-the part of the transmissions decoded and how many were heard. It changes over between packets, and what it decodes still
-goes to the phone.
+For the input CHIP. In the setup, press A/B, 2, 5 and MENU. The four choices of TONES take turns, a minute each, and the screen
+lists them with the best first: the part of the transmissions decoded and how many were heard.
 
 - UP / DOWN mark a line and MENU uses those tones from then on.
-- EXIT goes back to the main screen and the test goes on, also in the background. The setup, row 5, shows it again.
+- EXIT goes back to the main screen and the test goes on, also in the background. The row TONES shows it again.
 - 0 stops the test and puts the tones back as they were. The results are cleared when a new test starts or the app closes.
 
 It names a best one after each has heard 100 transmissions, and only when the difference is larger than chance would explain.
-Stay on one frequency while it runs, with dual watch off. In the background, nothing is counted while the radio is on another one.
+
+## In the background
+
+EXIT closes the app, unless the auto beacon is on and has a callsign and a position to send, or RX TEST runs. Then it goes on
+behind the main screen and transmits only on the frequency it was left on. Set MODULATION to FM and BAT SAVE to OFF for that.
 
 ## Stations
 
 Key 4 lists the last eight stations that sent a position, a status or an object, with the distance and how long ago. Stations
-that only pass messages are not in it. MENU opens the marked one: its coordinates, the distance and direction from the last
-position the phone sent, and the text it sends. A station whose packet comes from an IGate is listed under its own callsign.
-`*` deletes the marked one, 0 writes to it.
+that only pass messages are not in it. MENU opens the marked one: its coordinates, the distance and direction from your
+position, and the text it sends. A station whose packet comes from an IGate is listed under its own callsign. `*` deletes the
+marked one, 0 writes to it.
 
 ## Messages
 
@@ -116,7 +137,7 @@ Key 6 lists the last eight messages, received and sent, with the other station's
 | In the list | What it is |
 | --- | --- |
 | `NEW`, blue | received, not read yet |
-| `RADIO` or `PHONE`, white | read, received for the radio's callsign or for the phone's. `IN` if both use the same |
+| `IN`, white | received and read |
 | `TX1/4`, yellow | sent from here, the try it is at: up to four, until the other station acknowledges it |
 | `ACK`, green | delivered, the acknowledgement came |
 | `NOACK`, orange | no acknowledgement after the last try. It may have arrived all the same |
@@ -125,9 +146,8 @@ Key 6 lists the last eight messages, received and sent, with the other station's
 MENU opens the marked one. There, MENU answers a received message (1 to 5 send a quick reply, 6 types one) or sends one again
 that was not delivered. `*` deletes. 0 writes a new one: first the callsign, then the text, up to 60 characters.
 
-A message for the call without SSID counts as the radio's. The radio acknowledges what is for its own callsign, when no phone
-is connected or the phone uses another one. What is for the phone's callsign is left to the phone. The list is lost when the
-app closes. Messages written on the phone are not in it.
+A message for the call without SSID counts as yours. The radio acknowledges what it receives for you. The list is lost when the
+app closes.
 
 ### Typing
 
@@ -137,8 +157,5 @@ text, EXIT drops it. Text is in capitals and without accents.
 
 ## Known limits
 
-Transmit works on the air on an NRFB radio (firmware V0.05). Receive is still weak: next to a 5 W digipeater, 17% of the
-transmissions heard were decoded. That was counted before 0.2, which could count one transmission more than once, so the real
-part is somewhat higher. It has not been measured yet away from strong signals.
-
-`BEACON` sends the last position the phone app sent; the radio has no GPS.
+Transmit works on the air on an NRFB radio (firmware V0.05). The radio has no GPS: a beacon sends the last position typed or given
+by the phone.

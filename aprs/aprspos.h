@@ -79,4 +79,12 @@ unsigned aprspos_raw(const uint8_t *f, unsigned len, char *out, unsigned cap);
 /* Degrees and minutes; out holds 21 bytes. */
 void aprspos_coords(int32_t lat, int32_t lon, char *out);
 
+/* The data of a position report that can take messages, "=2606.75S/04948.10W[text" (0.3). icon: the symbol in the main table.
+ * Returns the length, 0 if it does not fit. */
+unsigned aprspos_build_pos(int32_t lat, int32_t lon, char icon, const char *text, uint8_t *out, unsigned max);
+/* The Maidenhead locator, 6 characters; out holds 7 bytes. */
+void aprspos_to_grid(int32_t lat, int32_t lon, char *out);
+/* The middle of a locator's square, 6 or 8 characters. Returns 0 if it is not one. */
+int aprspos_from_grid(const char *g, int32_t *lat, int32_t *lon);
+
 #endif

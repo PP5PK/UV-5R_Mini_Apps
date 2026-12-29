@@ -829,3 +829,78 @@ void aprspos_coords(int32_t lat, int32_t lon, char *out)
 	*out++ = ' ';
 	*degrees(out, lon, 'E', 'W') = 0;
 }
+
+static uint8_t *pos_part(uint8_t *o, int32_t v, unsigned digits, char plus, char minus)
+{
+	uint32_t a = (uint32_t)(v < 0 ? -v : v), d = a / 6000u, m = a % 6000u;
+
+	if (digits == 3u)
+		*o++ = (uint8_t)('0' + d / 100u);
+	*o++ = (uint8_t)('0' + d / 10u % 10u);
+	*o++ = (uint8_t)('0' + d % 10u);
+	*o++ = (uint8_t)('0' + m / 1000u);
+	*o++ = (uint8_t)('0' + m / 100u % 10u);
+	*o++ = '.';
+	*o++ = (uint8_t)('0' + m / 10u % 10u);
+	*o++ = (uint8_t)('0' + m % 10u);
+	*o++ = (uint8_t)(v < 0 ? minus : plus);
+	return o;
+}
+
+unsigned aprspos_build_pos(int32_t lat, int32_t lon, char icon, const char *text, uint8_t *out, unsigned max)
+{
+	uint8_t *o = out;
+	unsigned n;
+
+	if (max < 20u)
+		return 0;
+	*o++ = '=';
+	o = pos_part(o, lat, 2, 'N', 'S');
+	*o++ = '/';
+	o = pos_part(o, lon, 3, 'E', 'W');
+	*o++ = (uint8_t)icon;
+	for (n = (unsigned)(o - out); *text; n++) {
+		if (n >= max)
+			return 0;
+		*o++ = (uint8_t)*text++;
+	}
+	return n;
+}
+
+void aprspos_to_grid(int32_t lat, int32_t lon, char *out)
+{
+	uint32_t y = (uint32_t)(lat + 90 * 6000), x = (uint32_t)(lon + 180 * 6000);
+
+	if (y >= 180u * 6000u)                     /* the pole and the date line belong to the last square */
+		y = 180u * 6000u - 1u;
+	if (x >= 360u * 6000u)
+		x = 360u * 6000u - 1u;
+	out[0] = (char)('A' + x / 120000u);
+	out[1] = (char)('A' + y / 60000u);
+	out[2] = (char)('0' + x / 12000u % 10u);
+	out[3] = (char)('0' + y / 6000u % 10u);
+	out[4] = (char)('A' + x % 12000u / 500u);
+	out[5] = (char)('A' + y % 6000u / 250u);
+	out[6] = 0;
+}
+
+int aprspos_from_grid(const char *g, int32_t *lat, int32_t *lon)
+{
+	unsigned n, x, y;
+
+	for (n = 0; g[n]; n++) {
+		char c = upcase(g[n]);
+
+		if (n >= 8u || (n < 2u ? c < 'A' || c > 'R' : n < 4u || n > 5u ? c < '0' || c > '9' : c < 'A' || c > 'X'))
+			return 0;
+	}
+	if (n != 6u && n != 8u)
+		return 0;
+	x = (unsigned)(upcase(g[0]) - 'A') * 120000u + (unsigned)(g[2] - '0') * 12000u + (unsigned)(upcase(g[4]) - 'A') * 500u;
+	y = (unsigned)(upcase(g[1]) - 'A') * 60000u + (unsigned)(g[3] - '0') * 6000u + (unsigned)(upcase(g[5]) - 'A') * 250u;
+	x += n == 8u ? (unsigned)(g[6] - '0') * 50u + 25u : 250u;
+	y += n == 8u ? (unsigned)(g[7] - '0') * 25u + 12u : 125u;
+	*lon = (int32_t)x - 180 * 6000;
+	*lat = (int32_t)y - 90 * 6000;
+	return 1;
+}
