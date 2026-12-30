@@ -41,23 +41,36 @@ static void set_text(Packet *p, const uint8_t *t, unsigned n) { clean(p->text, P
 
 static int alnum(unsigned c) { return (c | 32u) - 'a' < 26u || c - '0' < 10u; }
 
+static void msg_number(char *to, unsigned room, const uint8_t *t, unsigned n)
+{
+	unsigned k = 0;
+
+	while (k < n && k < room && (alnum(t[k]) || (t[k] == '}' && k))) {
+		to[k] = (char)t[k];
+		k++;
+	}
+	to[k] = 0;
+}
+
 /* the text{12, or ack12, or with the newer numbers the text{12}34 */
 static void message(PkMessage *m, const uint8_t *t, unsigned n)
 {
-	unsigned at = 0, k = 0;
+	unsigned at = 0, k = 3;
 
 	while (n && (t[n - 1u] == '\r' || t[n - 1u] == '\n' || t[n - 1u] == ' '))
 		n--;
 	while (at < n && t[at] != '{')
 		at++;
 	clean(m->text, sizeof m->text - 1u, t, at);
-	for (unsigned i = at + 1u; i < n && k < sizeof m->no - 1u && alnum(t[i]); i++)
-		m->no[k++] = (char)t[i];
-	m->no[k] = 0;
-	if (at == n && n >= 4u && n <= 11u && ((t[0] == 'a' && t[1] == 'c' && t[2] == 'k') || (t[0] == 'r' && t[1] == 'e' && t[2] == 'j'))) {
-		for (k = 3; k < n && (alnum(t[k]) || t[k] == '}'); k++)
-			;
-		m->reply = k == n;
+	if (at < n)
+		msg_number(m->no, sizeof m->no - 1u, t + at + 1u, n - at - 1u);
+	else if (n >= 4u && n <= 8u && ((t[0] == 'a' && t[1] == 'c' && t[2] == 'k') || (t[0] == 'r' && t[1] == 'e' && t[2] == 'j'))) {
+		while (k < n && (alnum(t[k]) || t[k] == '}'))
+			k++;
+		if (k < n)
+			return;
+		m->reply = t[0] == 'a' ? 1 : 2;
+		msg_number(m->no, sizeof m->no - 1u, t + 3, n - 3u);
 	}
 }
 

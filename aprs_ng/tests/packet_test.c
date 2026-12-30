@@ -51,9 +51,9 @@ int main(void)
 	p = go("N0CALL", "APRS", 0, "@092345z4903.50N/07201.75W_220/004g005t077"); is("weather", p.kind, PK_WEATHER); is("wind is no course", p.has_move, 0);
 	p = go("PP5ABC", "APRS", 0, ":PP5PK-7  :CHEGO AS 18H{12"); is("message", p.kind, PK_MESSAGE); eq("to", p.to, "PP5PK-7"); eq("message text", p.text, "MESSAGE TO PP5PK-7");
 	eq("what it says", m.text, "CHEGO AS 18H"); eq("its number", m.no, "12"); is("no answer", m.reply, 0);
-	go("PP5ABC", "APRS", 0, ":PP5PK-7  :ack12"); is("ack", m.reply, 1); go("PP5ABC", "APRS", 0, ":PP5PK-7  :rejAB}"); is("rej", m.reply, 1);
+	go("PP5ABC", "APRS", 0, ":PP5PK-7  :ack12"); is("ack", m.reply, 1); go("PP5ABC", "APRS", 0, ":PP5PK-7  :rejAB}"); is("rej", m.reply, 2); eq("of", m.no, "AB}");
 	go("PP5ABC", "APRS", 0, ":PP5PK-7  :acknowledge all of it"); is("not an ack", m.reply, 0);
-	go("PP5ABC", "APRS", 0, ":PP5PK-7  :OI{AB}CD"); eq("newer number", m.no, "AB"); eq("its text", m.text, "OI");
+	go("PP5ABC", "APRS", 0, ":PP5PK-7  :OI{AB}CD"); eq("newer number", m.no, "AB}CD"); eq("its text", m.text, "OI");
 	p = go("PP5PK-10", "APDW18", 0, "}PY2ZZ>APRS,TCPIP,PP5PK-10*::PP5PK-7  :Ol\xc3\xa1, tudo bem?{7"); eq("relayed from", p.call, "PY2ZZ"); eq("relayed to", p.to, "PP5PK-7"); eq("relayed text", m.text, "OLA, TUDO BEM?");
 	p = go("PP5ABC", "APRS", 0, ">QRV 145.570"); is("status", p.kind, PK_STATUS); eq("status text", p.text, "QRV 145.570"); is("no position", p.has_pos, 0);
 	p = go("PP5ABC", "APRS", 0, "!49  .  N/072  .  W-vague"); is("vague", p.lat, 294000);

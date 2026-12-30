@@ -1,21 +1,23 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.5",
+  "version": "0.6",
   "author": "@PP5PK",
   "category": "Digital",
-  "description": "APRS decoded from the receiver's audio inside the radio, with no wire to solder: a list of the stations heard, with distance, direction, speed and text, a list of the messages for you, and alerts for both. This version only receives. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: a list of the messages for you, alerts for messages and beacons with rules and a list of callsigns, your callsign, and the position as a grid locator",
+  "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
+  "news": "New: it transmits. Messages with ACK, repeats and quick replies, and your beacon by a key or every 10 to 60 minutes",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
     "ng_hdlc.c",
     "ng_packet.c",
     "ng_alert.c",
+    "ng_send.c",
     "afsk_rx.h",
     "ng_hdlc.h",
     "ng_packet.h",
-    "ng_alert.h"
+    "ng_alert.h",
+    "ng_send.h"
   ],
   "picture": "aprs_ng.png",
   "needs": "SYS_FEATURE_RX_AUDIO"

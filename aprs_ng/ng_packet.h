@@ -25,8 +25,9 @@ typedef struct {
 
 typedef struct {                         /* what a message says, with PK_MESSAGE */
 	char    text[68];
-	char    no[6];                       /* its number, "" if it wants no answer */
-	uint8_t reply;                       /* not a message but the answer to one: ack or rej */
+	char    no[6];                       /* its number, "" if it wants no answer; or the number that is answered. The newer
+	                                      * numbers are AB} or AB}CD: the ACK repeats all of it */
+	uint8_t reply;                       /* not a message but the answer to one: 1 ack, 2 rej */
 } PkMessage;
 
 /* f: a frame without its FCS. 0: not an APRS packet. */

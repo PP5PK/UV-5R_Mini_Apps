@@ -1,18 +1,18 @@
 /* The app's screens, keys, alerts and saved data on a PC, with the radio imitated. FW: a checkout of the firmware's source.
  * gcc -no-pie -g -fsanitize=address,undefined -I.. -I$FW/src -I$FW/src/driver -o /tmp/st screens_test.c ../ng_alert.c \
- *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
+ *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c ../ng_send.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include "../aprs_ng.c"
+static int bad, done, verbose, notified;
 
 /* ---- the radio */
 static uint8_t scratch[0x4000] __attribute__((aligned(8)));
 static uint8_t flash[4096];
 static uint32_t flash_key, flash_len, saves, flash_no;
 static char scr[11][40];
-static int bad, done, verbose, notified;
 uint32_t gAppsUptimeMs = 5000;
 uint8_t gMonBt;
 BtLeStats_t gBtLe;
@@ -35,14 +35,43 @@ void APP_Notify(void) { notified++; }
 bool BT_IsConnected(void) { return false; }
 void BT_Init(BT_ReceiveHandler_t on) { (void)on; }
 uint16_t BK4819_ReadRegister(uint8_t r) { (void)r; return 0; }
-void BK4819_WriteRegister(uint8_t r, uint16_t v) { (void)r; (void)v; }
+/* the transmitter: the tones back to bits, the bits to the frame, and of the frame what it says */
+Vfo_t gVfo = { .freq = 43000000, .mod = MOD_AM, .tx_tone = 1000, .rx_only = true, .power = POWER_LOW };
+static char sent[200], sent_from[8]; static unsigned sents, sent_path; static bool on_air; static const char *refusal; static uint32_t raw; static uint16_t rssi = 60;
+static uint8_t air[200]; static unsigned air_n, air_bits, air_ones, air_byte; static int air_was = 1; static bool air_in;
+static void air_bit(int one)
+{
+	if (one) { if (++air_ones > 6) air_in = false; }
+	else {
+		unsigned ones = air_ones;
+		air_ones = 0;
+		if (ones == 6) { if (air_in && air_n > 17) { unsigned at = 14; while (!(air[at - 1] & 1)) at += 7; sent_path = at / 7 - 2; sents++;
+				if (hd_fcs(air, air_n - 2) != (air[air_n - 2] | air[air_n - 1] << 8)) { bad++; puts("WRONG FCS"); }
+				for (int i = 0; i < 6; i++) { sent_from[i] = (char)(air[7 + i] >> 1); }
+				snprintf(sent, sizeof sent, "%.*s", (int)(air_n - at - 4), (char *)air + at + 2); }
+			air_in = true; air_n = air_bits = air_byte = 0; return; }
+		if (ones == 5) return;
+	}
+	if (!air_in) return;
+	air_byte |= (unsigned)one << air_bits;
+	if (++air_bits == 8) { if (air_n < sizeof air) air[air_n++] = (uint8_t)air_byte; air_bits = air_byte = 0; }
+}
+void BK4819_WriteRegister(uint8_t r, uint16_t v) { if (r != 0x71 || !on_air) return; int high = v < 18000; air_bit(high == air_was); air_was = high; }
+const char *RADIO_TxRefusal(void) { return refusal; }
+bool RADIO_StartTx(void) { if (gVfo.freq != s_set.freq || gVfo.rx_only || gVfo.tx_tone || gVfo.mod != MOD_FM || s_on) { bad++; puts("WRONG state to transmit in"); } on_air = true; air_in = false; air_ones = 0; return true; }
+void RADIO_EndTx(void) { on_air = false; }
+bool RADIO_TxTone(uint8_t c, bool m) { if (c != 17 || m) { bad++; puts("WRONG tone"); } return on_air; }
+void RADIO_TxToneOff(void) {}
+uint32_t SYSTEM_Raw(void) { return raw += 977; }
+uint32_t SYSTEM_TicksPerSec(void) { return 240000; }
+void SYSTEM_WatchdogClear(void) {}
 void RADIO_ProbeBegin(void) {}
 void RADIO_ProbeEnd(void) {}
 void RADIO_ProbeListen(uint32_t f) { (void)f; }
 bool FMRX_BeepPrepare(void) { DAC_DRIVE |= DRIVE_LET | DRIVE_ON; return true; }
 bool WIRE_Start(WireTap_t t) { (void)t; return true; }
 void WIRE_Stop(void) {}
-uint16_t RADIO_ProbeLevel(void) { return 0; }
+uint16_t RADIO_ProbeLevel(void) { return rssi; }
 uint32_t WIRE_Filled(void) { return 0; }
 
 /* ---- the hand */
@@ -97,7 +126,7 @@ static void hear(const char *from, const char *digi, const char *info)
 static void fresh(void)                      /* the system clears the app's RAM when it opens */
 {
 	s_view = s_alert = s_page = s_msg = s_msg_top = s_call = s_call_top = s_top = s_sel_row = 0;
-	s_sel[0] = 0; s_note = s_active = false; memset(s_last_ms, 0, sizeof s_last_ms);
+	s_sel[0] = 0; s_note = s_active = s_bcn_now = false; s_acks = 0; s_floor = 0; memset(s_last_ms, 0, sizeof s_last_ms);
 }
 static void setting(void) { s_set.lat = -156677; s_set.lon = -298810; s_set.has_pos = 1; memcpy(s_set.call, "PP5PK-7", 8); changed(); run(6000); }
 
@@ -114,21 +143,21 @@ int main(int argc, char **argv)
 	keys("*"); see("messages, no call", 3, "SET YOUR CALL");
 	keys("0"); see("setup", 1, ">1 CALL         NONE"); keys("1"); keys("7 7#5#7551#7"); see("typing the call", 3, "PP5PK-7"); keys("M"); see("typed", 1, ">1 CALL      PP5PK-7");
 	keys("1****M"); see("wrong call", 5, "NOT A CALLSIGN"); keys("E"); see("kept", 1, ">1 CALL      PP5PK-7");
-	keys("3"); keys("4#M"); see("wrong grid", 5, "NOT A LOCATOR"); keys("*4 4#53#222888"); see("grid", 3, "GG53CV"); keys("M"); see("grid set", 6, ">3 LOCATOR    GG53CV"); is("lat", s_set.lat, -156625);
-	keys("2261116M0498017M"); is("lat typed", s_set.lat, -156670); see("position", 4, " 26.1117S 049.8017W");
+	keys("3"); keys("4#M"); see("wrong grid", 5, "NOT A LOCATOR"); keys("*4 4#53#222888"); see("grid", 3, "GG53CV"); keys("M"); see("grid set", 4, ">3 LOCATOR    GG53CV"); is("lat", s_set.lat, -156625);
+	keys("2261116M0498017M"); is("lat typed", s_set.lat, -156670); see("position", 3, " 26.1117S 049.8017W");
 	keys("*"); see("alerts", 1, ">1 BEACONS       ALL"); keys("3125"); see("km", 3, "12.5 KM"); keys("M"); see("km set", 3, ">3 MOVED BY   12.5KM"); keys("3M"); see("km 0", 5, "0.1 TO 99.9"); keys("5M"); is("0.5", s_set.moved_by, 5);
 	keys("299M"); see("hours", 2, ">2 NEW AFTER     99H"); keys("212M4"); see("own", 4, ">4 OWN BEACON     ON"); keys("6"); see("line", 6, ">6 BEACON VIEW  LINE"); keys("67"); see("time", 7, ">7 BEACON TIME   10S"); keys("778"); see("msg time", 8, ">8 MSG TIME      10S"); keys("88"); is("hold", MSG_S[s_set.msg_time], 0);
 	keys("1"); see("rule", 9, "NOT HEARD FOR 12H"); keys("1"); see("rule 2", 9, "NEW OR MOVED 0.5KM"); keys("1"); see("rule 3", 9, "ONLY THE CALL LIST"); keys("1");
 	keys("5"); see("no calls", 3, "THE LIST IS EMPTY"); keys("17 999#5M"); see("add a beginning", 1, ">PY5*         ALWAYS"); keys("2"); see("stays", 1, ">PY5*"); keys("M"); see("never", 1, ">PY5*          NEVER");
 	keys("17 7#5#222 22 2221#9M"); show("second call"); keys("2"); see("any", 2, ">PP5CBC*"); keys("2"); see("none", 2, ">PP5CBC "); keys("3"); is("one left", s_set.calls, 1); keys("3"); is("empty", s_set.calls, 0); keys("E*"); see("radio", 1, ">1 RX MODE      STD+");
-	keys("1"); see("mode", 2, ">2 STD+ (NOW)"); keys("E3"); see("level", 0, "LEVEL"); keys("E"); see("back", 5, ">3 LEVEL"); keys("EH"); see("help", 0, "HELP"); keys("H");
+	keys("1"); see("mode", 2, ">2 STD+ (NOW)"); keys("E6"); see("level", 0, "LEVEL"); keys("E"); see("back", 6, ">6 LEVEL"); keys("EH"); see("help", 0, "HELP"); keys("H");
 
 	/* beacons */
 	setting(); keys(""); see("list", 0, "BEACONS");
 	hear("PY5ABC-9", "", "!2607.00S/04950.00W>INDO PARA CURITIBA COM O CARRO NOVO"); see("new", 0, "NEW STATION"); see("who", 1, "PY5ABC-9"); is("light", notified, 1);
 	run(4000); see("gone", 0, "BEACONS"); see("listed", 1, ">PY5ABC-9");
 	hear("PY5ABC-9", "PP5DIG-1", "!2607.00S/04950.00W>INDO PARA CURITIBA COM O CARRO NOVO"); is("the same, repeated", s_alert, NO_ALERT);
-	hear("PY5ABC-9", "", "!2607.10S/04950.00W>OI"); see("small move", 0, "BEACON "); keys("M"); see("open", 0, "PY5ABC-9"); see("its rule", 10, "4 ALERT: NORMAL"); keys("4"); see("always", 10, "4 ALERT: ALWAYS"); keys("4"); see("never", 10, "4 ALERT: NEVER"); keys("E");
+	hear("PY5ABC-9", "", "!2607.10S/04950.00W>OI"); see("small move", 0, "BEACON "); keys("M"); see("open", 0, "PY5ABC-9"); see("its rule", 10, "2 WRITE     4 NORMAL"); keys("4"); see("always", 10, "2 WRITE     4 ALWAYS"); keys("4"); see("never", 10, "2 WRITE      4 NEVER"); keys("E");
 	hear("PY5ABC-9", "", "!2617.10S/04950.00W>OI"); is("never", s_alert, NO_ALERT); keys("4"); see("note", 10, "PY5ABC-9: NORMAL"); run(6000); see("note gone", 10, "0 SETUP");
 	s_set.rule = AL_MOVED; s_set.line = 1;
 	hear("PY5ABC-9", "", "!2607.12S/04950.00W>OI"); see("back near its last alert", 10, "0 SETUP"); hear("PY5ABC-9", "", "!2607.40S/04950.00W>OI"); see("0.56 km", 10, "MOV PY5ABC-9"); run(6000);
@@ -142,15 +171,32 @@ int main(int argc, char **argv)
 	unsigned k = notified;
 	hear("PP5DIG-1", "", "}PY5ABC-9>APRS,TCPIP,PP5DIG-1*::PP5PK-7  :Chego as 18h no clube, leva o cabo do radio e a antena nova ok{12"); see("message", 0, "MSG FOR YOU"); see("from", 1, "PY5ABC-9"); is("light", notified - k, 1);
 	hear("PP5NEW", "", "!2617.00S/05010.00W-"); see("no beacon over it", 0, "MSG FOR YOU"); hear("PP5XYZ", "", ":PP5PK-7  :QSL, 73{3"); see("one more", 9, "1 MORE AFTER THIS"); run(60000); see("it stays", 1, "PY5ABC-9");
-	keys("E"); see("the next", 1, "PP5XYZ"); run(600); keys("M"); see("opened", 0, "PP5XYZ"); see("text", 3, "QSL, 73"); keys("E"); see("both", 1, ">PP5XYZ    READ"); see("both", 3, " PY5ABC-9  READ");
+	keys("E"); see("the next", 1, "PP5XYZ"); run(600); keys("M"); see("reply", 0, "PP5XYZ"); see("quick", 1, " 1 OK"); keys("E"); see("opened", 3, "QSL, 73"); keys("E"); see("both", 1, ">PP5XYZ    READ"); see("both", 3, " PY5ABC-9  READ");
 	hear("PP5XYZ", "PP5DIG-1", ":PP5PK-7  :QSL, 73{3"); hear("PP5XYZ", "", ":PP5PK-9  :NOT ME{4"); hear("PP5XYZ", "", ":PP5PK-7  :ack5"); hear("PP5XYZ", "", ":PP5PK    :NOT ME"); is("only two", s_set.msgs, 2); is("nothing shown", s_alert, NO_ALERT);
 	keys("*01"); hear("PP5XYZ", "", ":PP5PK-7  :WHILE TYPING"); see("waits", 0, "MY CALLSIGN"); keys("E"); see("then", 0, "MSG FOR YOU"); s_set.msg_time = 0; run(11000); see("10 s", 0, "STATION"); keys("E"); see("still new", 8, "1 NEW MSG: KEY *");
 	keys("*"); see("new", 1, ">PP5XYZ    NEW"); keys("*");
 
+	/* sending */
+	keys("E"); s_alert = 0; s_view = V_LIST; s_set.rule = AL_OFF; s_set.own = 0; s_set.msg_time = 2; changed(); run(20000);
+	is("acks", sents > 0, 1); k = sents; hear("PY5ABC-9", "", ":PP5PK-7  :OI{AB}"); run(5000); see("ack", 0, "MSG FOR YOU"); is("one ack", sents - k, 1); is("it says", strcmp(sent, ":PY5ABC-9 :ackAB}"), 0); is("from me", strcmp(sent_from, "PP5PK "), 0); is("path", sent_path, 2);
+	hear("PY5ABC-9", "PP5DIG-1", ":PP5PK-7  :OI{AB}"); run(5000); is("not to the echo", sents - k, 1); run(15000); hear("PY5ABC-9", "", ":PP5PK-7  :OI{AB}"); run(5000); is("again later", sents - k, 2);
+	k = sents; run(600); keys("M1"); see("sent list", 0, "MESSAGES"); see("sent", 1, ">PY5ABC-9  WAIT"); run(6000); see("sent", 1, ">PY5ABC-9  SENT"); is("says", strcmp(sent, ":PY5ABC-9 :OK{N001"), 0); hear("PY5ABC-9", "", ":PP5PK-7  :ackN001"); see("acked", 1, ">PY5ABC-9  ACKED"); see("note", 10, "PY5ABC-9: ACKED"); run(100000); is("once", sents - k, 1);
+	k = sents; keys("23 3#3M"); run(4000); is("to the one", strcmp(sent, ":PY5ABC-9 :DD3{N002"), 0); run(31000); is("30 s", sents - k, 2); run(50000); is("not yet", sents - k, 2); run(130000); is("3 more", sents - k, 4); run(60000); see("no ack", 1, ">PY5ABC-9  NOACK"); is("no more", sents - k, 4);
+	keys("M"); see("detail", 2, "SENT 4, NO ACK"); see("again", 10, "MENU RESEND"); keys("M"); run(5000); is("again", sents - k, 5); hear("PY5ABC-9", "", ":PP5PK-7  :HELLO{XY}"); hear("PY5ABC-9", "", ":PP5PK-7  :ackN002}"); see("their message", 0, "MSG FOR YOU"); run(600); keys("E"); is("and their ack", s_list->v.msgs[1].flags & M_ACKED, M_ACKED); run(5000); is("its ack", strcmp(sent, ":PY5ABC-9 :ackXY}"), 0);
+	refusal = "NO TX: BAND LOCKED BY THE LAW"; keys("3"); see("to whom", 0, "MESSAGE TO"); keys("7 7#5#99M"); see("text", 0, "PP5X"); keys("9M"); run(5000); see("refused", 1, ">PP5X      NOACK"); refusal = 0; is("mine back", gVfo.freq, 43000000); is("mode back", gVfo.mod, MOD_AM);
+	keys("*"); k = sents; rssi = 120; run(1000); keys("1"); run(5000); is("busy", sents, k); see("waits", 9, "RX"); rssi = 60; run(5000); is("beacon", sents - k, 1); is("says", strncmp(sent, "=2606.77S/04948.10W[", 20), 0);
+	keys("04"); keys("5"); see("text of the beacon", 0, "BEACON TEXT"); keys("4 4 4M"); keys("66"); see("station page", 7, ">6 BEACON     15 MIN"); see("text", 6, " 5 TEXT          GGG"); see("symbol", 5, " 4 SYMBOL        CAR"); k = sents; run(890000); is("not yet", sents, k); run(20000); is("by itself", sents - k, 1); is("says", strcmp(sent, "=2606.77S/04948.10W>GGG"), 0);
+	keys("7"); see("path", 8, ">7 PATH         NONE"); keys("7"); see("path", 8, ">7 PATH      WIDE1-1"); keys("77"); keys("8"); see("replies", 1, ">1 OK"); keys("22M"); see("edited", 2, ">2 QSLA"); keys("2****M"); see("first again", 2, ">2 QSL"); keys("E**345"); see("radio page", 3, " 3 MSG RETRY       4"); see("delay", 4, " 4 TX DELAY    400MS"); see("power", 5, ">5 TX POWER      LOW"); keys("E"); for (unsigned i = 0; i < s_set.msgs; i++) s_list->v.msgs[i].flags |= M_READ; run(6000); see("next", 8, "NEXT BEACON 1"); keys("*"); show("messages"); keys("*");
+	s_tx.every = 0; changed(); s_set.msgs = 3; changed(); run(8000);
+
 	/* closed and opened again; then the radio off and on */
-	run(6000); uint32_t was = saves; is("saved", s_save, 0); keys("E"); see("says so", 2, "CLOSING THE APP"); keys("D"); see("not after all", 0, "BEACONS"); keys("*E"); hear("PY5ABC-9", "", "!2607.00S/04950.00W>"); is("no alert over it", s_alert, NO_ALERT); is("still open", open_app, 1); run(1500); is("closed by itself", open_app, 0); fresh(); open_it(); keys("E"); keys("E"); is("closed", open_app, 0); is("nothing to write", saves, was); fresh(); open_it(); see("opened again", 0, "BEACONS"); is("stations", s_list->n, 5); is("messages", s_set.msgs, 3); is("no old alert", s_alert, NO_ALERT);
+	run(6000); uint32_t was = saves; run(2000); is("saved", s_save, 0); keys("E"); see("says so", 2, "CLOSING THE APP"); keys("D"); see("not after all", 0, "BEACONS"); keys("*E"); hear("PY5ABC-9", "", "!2607.00S/04950.00W>"); is("no alert over it", s_alert, NO_ALERT); is("still open", open_app, 1); run(1500); is("closed by itself", open_app, 0); fresh(); open_it(); keys("E"); keys("E"); is("closed", open_app, 0); is("nothing to write", saves, was); fresh(); open_it(); see("opened again", 0, "BEACONS");  is("messages", s_set.msgs, 3); is("no old alert", s_alert, NO_ALERT);
 	flash_no = 1; hear("PP5XYZ", "", ":PP5PK-7  :NOT IN THE FLASH{8"); keys("E"); keys("EE"); flash_no = 0; fresh(); open_it(); is("kept without the flash", s_set.msgs, 4); run(6000); is("and written later", s_save, 0);
 	keys("EE"); gAppsUptimeMs = 4000; fresh(); open_it(); is("off and on: stations", s_list->n, 0); is("messages", s_set.msgs, 4); keys("*"); see("no age", 1, ">PP5XYZ    READ   --"); is("call", same(s_set.call, "PP5PK-7"), 1); keys("*");
+
+	/* what 0.5 saved */
+	keys("EE"); { static uint8_t v5[4096]; Saved *v = (Saved *)v5; memcpy(v5, flash, sizeof *v); v->msgs[0].flags = M_READ; memcpy(flash, v5, offsetof(Saved, tx)); flash_key = SAVE_05; flash_len = offsetof(Saved, tx); }
+	memset(scratch, 0, sizeof scratch); fresh(); open_it(); is("0.5's messages", s_set.msgs, 4 + 0); is("0.5's call", same(s_set.call, "PP5PK-7"), 1); is("first delay", s_tx.delay, 300); is("first reply", same(s_tx.reply[1], "QSL"), 1);
 
 	/* full lists, then anything at all */
 	for (int i = 0; i < 40; i++) { char a[12], t[40]; sprintf(a, "PP5%c%c-%d", 'A' + i % 7, 'A' + i % 11, i % 16); sprintf(t, ":PP5PK-7  :NUMBER %d{%d", i, i); hear(a, "", t); hear(a, "", "!2616.00S/05010.00W-"); keys("E"); }
