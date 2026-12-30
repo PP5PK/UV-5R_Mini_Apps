@@ -151,4 +151,6 @@ BAD counts the frames that arrived damaged.
 | `ng_symbol.c` | the names of the symbols |
 | `tests/` | run on a PC: packets, alerts, the whole receiver, what is sent, the screens and keys, and the version numbers |
 
-The license is not decided yet.
+## License
+
+[MIT](LICENSE), Copyright (c) 2027 Daniel Kondlatsch (PP5PK). It covers this folder.
