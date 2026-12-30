@@ -4,15 +4,19 @@
  * ring; the tones are decoded in the app's tick (afsk_rx.c, ng_hdlc.c), and ng_packet.c says what a packet means. */
 #include "app/userapp.h"
 #include "app/scratch.h"
+#include "board.h"
 #include "bsp/ac695n.h"
 #include "bt/bt.h"
 #include "driver/bk4819.h"
+#include "driver/gpio.h"
 #include "driver/wire.h"
+#include "platform/jl_sdk/bt_le.h"
+#include "platform/jl_sdk/fmrx.h"
 #include "afsk_rx.h"
 #include "ng_hdlc.h"
 #include "ng_packet.h"
 
-#define APP_VERSION "0.2"
+#define APP_VERSION "0.3"
 #define APP_SYSTEM  "1.0.29"
 #define APP_NEEDS   "SYS_Feature"
 #define APP_BT      1                    /* so that the system leaves Bluetooth alone while the app is open: see bt_quiet() */
@@ -65,9 +69,10 @@ static List *s_list;
 static Settings s_set;
 static volatile uint32_t s_in, s_over;   /* blocks put in; blocks that found no room */
 static volatile uint32_t s_out;
+static int16_t  s_last_x;
 static uint32_t s_filled_was;            /* the interrupt's */
 static uint32_t s_over_was;
-static bool     s_on, s_inner;           /* capturing; from inside the radio, not the wire */
+static bool     s_on;                    /* capturing */
 static const char *s_why;                /* it does not receive because */
 static bool     s_bt_link;               /* somebody was connected when it opened */
 static uint8_t  s_view, s_top, s_sel_row;
@@ -84,31 +89,96 @@ static uint16_t s_keep2b;
 static uint16_t s_heard[MODES], s_ok[MODES], s_fix[MODES], s_err;
 static uint32_t s_active_ms;             /* the last time a transmission was on */
 static bool     s_active, s_counted;
+#define SWING_NEW 0xFFFFu                /* not measured yet */
+#define SWING_MIN 20u                    /* an open receiver always hisses: less than this is no audio */
+static int16_t  s_lo, s_hi;
+static uint16_t s_swing, s_swing_n;      /* the audio now, top to bottom, in converter steps: measured 4 times a second */
 static uint16_t s_level, s_peak, s_last_sum[4];
 static uint32_t s_last_ms[4], s_level_ms, s_total, s_missing;
 static int16_t  s_dbm;
 static uint8_t  s_last_at;
 
 /* ------------------------------------------------------------------------------------------------ capture */
-/* The converter reads the audio on the right output of the sound converter. That output has two enables: the system lets go of
- * both, and on an NRFB radio the audio then rests at 987 of 1023, so that its upper half is cut off. With bit 25 on and only
- * bit 21 off it rests at 414 (measured by OK1CDJ on NRFB, and seen working on ours). The system puts both back at the end. */
-#define DAC_DRIVE REG32(0x001E19C4u)
-#define DRIVE_LET (1u << 21)
-#define DRIVE_ON  (1u << 25)
+/* The receiver's audio and the right output of the sound converter (DAC) are one line inside the radio, and the measuring
+ * converter (ADC) can look at that line: its channel 15, by a switch. So the DAC lets go of the line and the ADC samples it.
+ * What was learned by others: the line by cvhviz (Bandit), the switch in the firmware's fm_glue.c and wire.c, and by OK1CDJ
+ * that on an NRFB radio only bit 21 may go off: the audio then rests in the middle, at 414 of 1023, and with bit 25 off too
+ * it rests at 987 and its upper half is cut off, which is how the system's own RX AUDIO has it.
+ *
+ * NG 0.1 and 0.2 asked the system for this input. In AUTO it first has to look if there is a wire, and it does not look while
+ * an app has the receiver (RADIO_ProbeBegin), so it took the pin of a wire that is not there. Now the app sets it up. */
+#define ADC_CTRL   REG32(0x001E3100u)
+#define DAC_DRIVE  REG32(0x001E19C4u)
+#define DAC_SWITCH REG32(0x001E19ECu)    /* bits 24-30: what goes to channel 15 */
+#define SWITCH_ALL (0x7Fu << 24)
+#define SWITCH_R   (0x71u << 24)         /* the right output and nothing else */
+#define DRIVE_LET  (1u << 21)
+#define DRIVE_ON   (1u << 25)
+#define ADC_LINE   0x0F4Au               /* channel 15, as fast as wire.c has it */
+/* three other blocks that can put something on channel 15, each with its bit; and bit 0 of register 4 in the power domain */
+#define OTHERS 3u
+static volatile uint32_t *const OTHER[OTHERS] = { &REG32(0x001E0044u), &REG32(0x001E1910u), &REG32(0x001E1964u) };
+static const uint32_t OTHER_BIT[OTHERS] = { 1u << 18, 1u << 6, 1u << 19 };
+static uint32_t s_was_switch;
+static uint8_t  s_was_other;             /* a bit for each that was on; bit 7: the one in the power domain */
 
-static void no_clipping(void)
+static bool on_line(void) { return (ADC_CTRL >> 8 & 15u) == 15u; }
+
+static void look_at_line(void)
 {
-	if (s_on && s_inner && (DAC_DRIVE & (DRIVE_LET | DRIVE_ON)) != DRIVE_ON)
-		DAC_DRIVE = (DAC_DRIVE & ~DRIVE_LET) | DRIVE_ON;
+	ADC_CTRL = ADC_LINE;
+	ADC_CTRL |= 0x10u;
+	ADC_CTRL |= 0x40u;                       /* the first conversion; wire.c's interrupt starts the others */
 }
 
-/* In the capture interrupt: nothing but copying. A sample not taken in time is lost. */
+static void line_open(void)
+{
+	s_was_switch = DAC_SWITCH & SWITCH_ALL;
+	s_was_other = 0;
+	if (P33_Read(4) & 1u) {
+		s_was_other = 0x80u;
+		P33_Write(4, (uint8_t)(P33_Read(4) & ~1u));
+	}
+	for (unsigned i = 0; i < OTHERS; i++)
+		if (*OTHER[i] & OTHER_BIT[i]) {
+			s_was_other |= (uint8_t)(1u << i);
+			*OTHER[i] &= ~OTHER_BIT[i];
+		}
+	DAC_SWITCH = (DAC_SWITCH & ~SWITCH_ALL) | SWITCH_R;
+	DAC_DRIVE &= ~DRIVE_LET;
+}
+
+static void line_close(void)
+{
+	DAC_DRIVE |= DRIVE_LET;
+	DAC_SWITCH = (DAC_SWITCH & ~SWITCH_ALL) | s_was_switch;
+	for (unsigned i = 0; i < OTHERS; i++)
+		if (s_was_other & 1u << i)
+			*OTHER[i] |= OTHER_BIT[i];
+	if (s_was_other & 0x80u)
+		P33_Write(4, (uint8_t)(P33_Read(4) | 1u));
+}
+
+/* The system may have opened the output again, and turned the loudspeaker's amplifier on for a key's beep. */
+static void line_keep(void)
+{
+	if (DAC_DRIVE & DRIVE_LET)
+		DAC_DRIVE &= ~DRIVE_LET;
+	GPIO_Write(PIN_SPEAKER_AMP, false);
+}
+
+/* In the capture interrupt: nothing but copying. A sample not taken in time is lost. The battery is measured with the same
+ * converter, and wire.c then turns it to the wire's pin: such a block is not ours, and the converter is turned back. */
 static void captured(const int16_t *x, uint32_t n)
 {
 	uint32_t f = WIRE_Filled(), lost = f - s_filled_was;
+	bool ours = on_line();
 
 	s_filled_was = f;
+	if (!ours) {
+		look_at_line();
+		lost = n;
+	}
 	while (n >= WIRE_BLOCK) {
 		uint32_t in = s_in;
 
@@ -118,8 +188,9 @@ static void captured(const int16_t *x, uint32_t n)
 			int16_t *to = s_w->ring[in % BLOCKS];
 
 			for (unsigned i = 0; i < WIRE_BLOCK; i++)
-				to[i] = x[i];
+				to[i] = ours ? x[i] : s_last_x;
 			s_w->lost[in % BLOCKS] = (uint8_t)(lost > WIRE_BLOCK - 1u ? WIRE_BLOCK - 1u : lost);
+			s_last_x = to[WIRE_BLOCK - 1u];
 			s_in = in + 1u;
 		}
 		lost = lost > WIRE_BLOCK - 1u ? lost - (WIRE_BLOCK - 1u) : 0;
@@ -149,32 +220,36 @@ static void decoder_reset(void)
 
 static void listen_stop(void)
 {
-	if (s_on)
+	if (s_on) {
 		WIRE_Stop();
+		line_close();
+	}
 	s_on = false;
 }
 
 static void listen_start(void)
 {
-	const RxAudioFeature_t *rx = APP_RxAudio();
-
 	listen_stop();
 	s_why = 0;
-	if (!rx) {
-		s_why = "NEEDS SYSTEM 1.0.29";
-		return;
-	}
-	RADIO_ProbeListen(s_set.freq);           /* wide FM, no tone squelch, audio open. It turns the speaker on: before the capture */
+	s_lo = 32767;
+	s_hi = -32768;
+	s_swing_n = 0;
+	s_swing = SWING_NEW;
+	RADIO_ProbeListen(s_set.freq);           /* wide FM, no tone squelch, audio open */
+	GPIO_Write(PIN_LED_RX, false);           /* it lit the green LED for as long as the app is open */
 	filters();
 	decoder_reset();
 	s_filled_was = 0;
-	if (!rx->start(captured)) {
+	s_last_x = 0;
+	/* the DAC must be open, for key beeps and not for the FM radio; opening it under Bluetooth can restart the radio */
+	if ((!(DAC_DRIVE & (DRIVE_LET | DRIVE_ON)) && gBtLe.step) || !FMRX_BeepPrepare() ||
+	    (DAC_DRIVE & (DRIVE_LET | DRIVE_ON)) != (DRIVE_LET | DRIVE_ON) || !WIRE_Start(captured)) {
 		s_why = "AUDIO INPUT IS TAKEN";
 		return;
 	}
+	line_open();                             /* the first block still is the pin's, and turns the converter */
 	s_on = true;
-	s_inner = rx->internal();
-	no_clipping();
+	line_keep();
 }
 
 /* The system's Bluetooth link holds the interrupts, and samples are lost: on our radio almost nothing was decoded with it on.
@@ -289,6 +364,20 @@ static void frame(const uint8_t *b, unsigned n, bool mended)
 	s_dirty = true;
 }
 
+static void swing(const int16_t *x)
+{
+	for (unsigned i = 0; i < WIRE_BLOCK; i++) {
+		s_lo = x[i] < s_lo ? x[i] : s_lo;
+		s_hi = x[i] > s_hi ? x[i] : s_hi;
+	}
+	if (++s_swing_n >= WIRE_RATE / WIRE_BLOCK / 4u) {
+		s_swing = (uint16_t)((s_hi - s_lo) / 16);
+		s_swing_n = 0;
+		s_lo = 32767;
+		s_hi = -32768;
+	}
+}
+
 static void receive(void)
 {
 	uint32_t now = gAppsUptimeMs, over;
@@ -296,7 +385,7 @@ static void receive(void)
 
 	if (!s_on)
 		return;
-	no_clipping();
+	line_keep();
 	for (unsigned k = 0; k < 48u && s_out != s_in; k++, s_out++) {
 		unsigned lost = s_w->lost[s_out % BLOCKS], len;
 		bool good = false;
@@ -304,6 +393,7 @@ static void receive(void)
 		af_feed(&s_w->af, s_w->ring[s_out % BLOCKS], WIRE_BLOCK, lost);
 		s_total += WIRE_BLOCK;
 		s_missing += lost;
+		swing(s_w->ring[s_out % BLOCKS]);
 		for (unsigned i = 0; i < AF_SL; i++) {
 			int v;
 
@@ -528,6 +618,9 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 		ink(r, COLOR_WARN);
 	} else if (s_bt_link) {
 		put(L(r), "TURN BLUETOOTH OFF");
+		ink(r, COLOR_WARN);
+	} else if (s_swing < SWING_MIN) {
+		put(L(r), "NO AUDIO INSIDE");
 		ink(r, COLOR_WARN);
 	} else if (pc >= 3u) {
 		o = put_n(put(L(r), "AUDIO LOST: "), pc);
@@ -767,9 +860,14 @@ static void draw_level(void)
 		put_right(o, b, 3);
 		ink(3 + (int)i, i == s_set.mode ? COLOR_RX : COLOR_TEXT);
 	}
-	o = put_n(put(L(7), "BAD FRAMES "), s_err);
-	if (!s_inner && s_on)
-		put(o, " WIRE");
+	o = put_n(put(L(7), "BAD "), s_err);
+	o = put(o, "  AUDIO ");
+	if (s_swing == SWING_NEW)
+		put(o, "--");
+	else
+		put_n(o, s_swing);
+	if (s_swing < SWING_MIN)
+		ink(7, COLOR_WARN);
 	say_state(8);
 	put(L(9), "1-4 MODE  * CLEAR");
 	ink(9, COLOR_DIM);

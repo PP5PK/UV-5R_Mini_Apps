@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.2",
+  "version": "0.3",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS decoded from the receiver's audio inside the radio, with no wire to solder: a list of the stations heard, with distance, direction, speed and text. This version only receives. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "Adjustment: a picture for the card, the app itself is the same. 0.1, new function: receives packets and lists the stations",
+  "news": "Correction: 0.1 and 0.2 listened to the pin of a wire most radios do not have, and heard nothing. Now always the audio inside the radio",
   "system": "1.0.29",
   "sources": [
     "aprs_ng.c",

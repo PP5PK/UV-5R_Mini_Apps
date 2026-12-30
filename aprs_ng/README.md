@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.2 receives: a list of the stations heard, with distance, direction, speed and text. It does not transmit yet. It decodes
+Version 0.3 receives: a list of the stations heard, with distance, direction, speed and text. It does not transmit yet. It decodes
 the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **Turn BLUETOOTH off in the radio's menu.** The system's Bluetooth link takes audio samples away, and few packets are left.
@@ -43,7 +43,9 @@ The speaker is silent while the app is open.
 | FLAT+ | off | yes |
 
 The level screen counts for each mode the transmissions heard, those decoded, the percentage, and those that needed mending. LOST is
-the part of the audio that did not reach the decoder in time; over 3 % the station list says so.
+the part of the audio that did not reach the decoder in time; over 3 % the station list says so. AUDIO is how strong the audio
+inside the radio is now: a few hundred, also with no station on. Near 0 it is not getting there, and the list says `NO AUDIO INSIDE`.
+BAD counts the frames that arrived damaged.
 
 ## Files and tests
 
