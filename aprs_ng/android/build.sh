@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the phone app without Android Studio: android/build.sh key.p12 out.apk, with the key's password in KEY_PASS.
-# With a third name, an APK that is not signed yet, it only signs that one: on any computer with Java. To build it takes an x86-64 one or a
+# With a third name, an APK that is not signed yet, it only signs that one: on any computer with a JDK. To build it takes an x86-64 one or a
 # Mac, as Google's aapt2 is for no other; with UNSIGNED=1 and any key.p12 name it stops before the signing.
-# Needs Java 17 or newer, curl, unzip and zip. The parts come from Maven once, into android/lib (not in the repository).
+# Needs a JDK, 17 or newer (a JRE has no compiler; on Debian: default-jdk-headless), curl, unzip and zip. The parts come from Maven once, into android/lib (not in the repository).
 # A new key: keytool -genkeypair -keystore key.p12 -storetype PKCS12 -alias aprsng -keyalg RSA -keysize 3072 -validity 20000
 # Keep it, and out of the repository: a phone takes an update only with the same key.
 set -euo pipefail
@@ -13,6 +13,7 @@ NAME=1.0 CODE=1
 AAPT=8.13.2-14304508 R8=8.13.19 SIG=8.13.2 ANDROID=15-robolectric-14663667
 google=https://dl.google.com/dl/android/maven2/com/android/tools
 central=https://repo.maven.apache.org/maven2/org/robolectric/android-all
+java --list-modules 2>/dev/null | grep "^jdk.compiler" > /dev/null || { echo "This Java is not a JDK, 17 or newer. On Debian: sudo apt install default-jdk-headless" >&2; exit 1; }
 mkdir -p lib
 get() { [ -s "lib/$1" ] || { curl -fsSL -o "lib/$1.part" "$2" && mv "lib/$1.part" "lib/$1"; }; }
 get apksig.jar "$google/build/apksig/$SIG/apksig-$SIG.jar"

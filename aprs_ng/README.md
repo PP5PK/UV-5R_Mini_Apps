@@ -81,10 +81,12 @@ not a whole callsign, such as `PY5`, gets its `*` by itself. An exact callsign w
 
 ## Position from the phone
 
-The app **APRS NG GPS** for Android 8 or newer, in [android](android), gives the radio your position. There is no APK to download yet: `android/build.sh` makes one. There is nothing to pair:
+The app **APRS NG GPS** for Android 8 or newer, in [android](android), gives the radio your position. There is nothing to pair:
 
-1. On the phone, type your callsign, press Start and allow what it asks for. It goes on with the screen off, until you press Stop.
-2. On the radio, press 5 in a list. It says `POSITION RECEIVED`.
+1. On the phone, install [aprs-ng-gps.apk](https://github.com/PP5PK/UV-5R_Mini_Apps/releases/download/aprs-ng-gps-1.0/aprs-ng-gps.apk). Android warns about an unknown source, as it is not from
+   the Play Store.
+2. Type your callsign, press Start and allow what it asks for. It goes on with the screen off, until you press Stop.
+3. On the radio, press 5 in a list. It says `POSITION RECEIVED`.
 
 PHONE GPS in the setup lets the radio ask by itself, when the app opens or before each automatic beacon. The position takes the place of the one typed,
 and POSITION in the setup says `GPS` and its age.
