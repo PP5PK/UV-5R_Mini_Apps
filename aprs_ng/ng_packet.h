@@ -23,13 +23,23 @@ typedef struct {
 	char    text[PK_TEXT + 1u];          /* capitals, as the radio's font has no others */
 } Packet;
 
+typedef struct {                         /* what a message says, with PK_MESSAGE */
+	char    text[68];
+	char    no[6];                       /* its number, "" if it wants no answer */
+	uint8_t reply;                       /* not a message but the answer to one: ack or rej */
+} PkMessage;
+
 /* f: a frame without its FCS. 0: not an APRS packet. */
-int  pk_parse(const uint8_t *f, unsigned n, Packet *p);
+int  pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m);
 /* The symbol in words, or 0. */
 const char *pk_symbol(char table, char code);
 
 /* m between two positions, and which way b is from a: 0 north, 1 northeast ... 7 northwest */
 uint32_t pk_distance(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2, unsigned *way);
 extern const char *const PK_WAYS[8];
+
+/* A Maidenhead locator of 6 or 8 characters: the middle of its square. 0: not one. */
+int  pk_from_grid(const char *grid, int32_t *lat, int32_t *lon);
+void pk_to_grid(char out[7], int32_t lat, int32_t lon);
 
 #endif

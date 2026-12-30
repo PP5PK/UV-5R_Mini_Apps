@@ -7,6 +7,7 @@
 
 static int bad, done;
 static uint8_t f[400];
+static PkMessage m;
 
 static unsigned adr(uint8_t *to, const char *c, int last, int used)
 {
@@ -25,7 +26,7 @@ static Packet go(const char *from, const char *to, const char *via, const char *
 	if (via) n += adr(f + n, via, 1, 1);
 	f[n++] = 3; f[n++] = 0xF0;
 	memcpy(f + n, info, strlen(info)); n += (unsigned)strlen(info);
-	if (!pk_parse(f, n, &p)) memset(&p, 0, sizeof p);
+	if (!pk_parse(f, n, &p, &m)) memset(&p, 0, sizeof p);
 	return p;
 }
 static void is(const char *what, long got, long want) { done++; if (got != want) { bad++; printf("WRONG %s: %ld, not %ld\n", what, got, want); } }
@@ -49,6 +50,11 @@ int main(void)
 	p = go("N0CALL", "APRS", 0, ")AID #2!4903.50N/07201.75WA"); eq("item", p.call, "AID #2"); is("item lon", p.lon, -432175);
 	p = go("N0CALL", "APRS", 0, "@092345z4903.50N/07201.75W_220/004g005t077"); is("weather", p.kind, PK_WEATHER); is("wind is no course", p.has_move, 0);
 	p = go("PP5ABC", "APRS", 0, ":PP5PK-7  :CHEGO AS 18H{12"); is("message", p.kind, PK_MESSAGE); eq("to", p.to, "PP5PK-7"); eq("message text", p.text, "MESSAGE TO PP5PK-7");
+	eq("what it says", m.text, "CHEGO AS 18H"); eq("its number", m.no, "12"); is("no answer", m.reply, 0);
+	go("PP5ABC", "APRS", 0, ":PP5PK-7  :ack12"); is("ack", m.reply, 1); go("PP5ABC", "APRS", 0, ":PP5PK-7  :rejAB}"); is("rej", m.reply, 1);
+	go("PP5ABC", "APRS", 0, ":PP5PK-7  :acknowledge all of it"); is("not an ack", m.reply, 0);
+	go("PP5ABC", "APRS", 0, ":PP5PK-7  :OI{AB}CD"); eq("newer number", m.no, "AB"); eq("its text", m.text, "OI");
+	p = go("PP5PK-10", "APDW18", 0, "}PY2ZZ>APRS,TCPIP,PP5PK-10*::PP5PK-7  :Ol\xc3\xa1, tudo bem?{7"); eq("relayed from", p.call, "PY2ZZ"); eq("relayed to", p.to, "PP5PK-7"); eq("relayed text", m.text, "OLA, TUDO BEM?");
 	p = go("PP5ABC", "APRS", 0, ">QRV 145.570"); is("status", p.kind, PK_STATUS); eq("status text", p.text, "QRV 145.570"); is("no position", p.has_pos, 0);
 	p = go("PP5ABC", "APRS", 0, "!49  .  N/072  .  W-vague"); is("vague", p.lat, 294000);
 	p = go("PP5ABC", "APRS", 0, "!9906.75S/04948.10W>x"); is("impossible", p.has_pos, 0);
@@ -67,12 +73,19 @@ int main(void)
 	unsigned w; pk_distance(-156675, -298810, -150675, -298810, &w); is("north", w, 0); pk_distance(-156675, -298810, -156675, -292810, &w); is("east", w, 2);
 	pk_distance(-156675, -298810, -162675, -305810, &w); is("southwest", w, 5);
 
+	/* locators */
+	int32_t la, lo; char g[7];
+	is("grid ok", pk_from_grid("GG53CV", &la, &lo), 1); is("grid lat", la, -156625 + 0); is("grid lon", lo, -298750);
+	is("grid 8", pk_from_grid("GG53CV12", &la, &lo), 1); is("short", pk_from_grid("GG53", &la, &lo), 0); is("bad", pk_from_grid("GG5ZCV", &la, &lo), 0); is("over", pk_from_grid("SS53CV", &la, &lo), 0);
+	pk_to_grid(g, -156675, -298810); eq("to grid", g, "GG53CV");
+	for (int i = 0; i < 100000; i++) { pk_to_grid(g, rand() % 1080001 - 540000, rand() % 2160001 - 1080000); char h[7]; if (!pk_from_grid(g, &la, &lo)) { bad++; printf("WRONG grid %s\n", g); } else { pk_to_grid(h, la, lo); if (strcmp(g, h)) { bad++; printf("WRONG grid %s %s\n", g, h); } } done++; }
+
 	/* anything at all must not make it write or read outside */
 	for (int i = 0; i < 2000000; i++) {
 		unsigned n = (unsigned)rand() % 120; uint8_t *b = malloc(n ? n : 1);
 		for (unsigned k = 0; k < n; k++) b[k] = (uint8_t)(rand() & (k < 21 ? 0xFE : 0xFF));
 		if (n > 24) { b[13] |= 1; b[16] = (uint8_t)"!=/@`';):>}"[rand() % 11]; if (rand() & 1) for (unsigned k = 17; k < n; k++) b[k] = (uint8_t)(" 0123456789.NSEW/>:}*_!-A="[rand() % 26]); }
-		Packet q; pk_parse(b, n, &q);
+		Packet q; PkMessage r; pk_parse(b, n, &q, &r); if (strlen(r.text) > 67 || strlen(r.no) > 5) { bad++; puts("WRONG message length"); }
 		if (strlen(q.call) >= PK_CALL || strlen(q.via) >= PK_CALL || strlen(q.text) > PK_TEXT || strlen(q.to) >= PK_CALL) { bad++; puts("WRONG length"); }
 		free(b);
 	}

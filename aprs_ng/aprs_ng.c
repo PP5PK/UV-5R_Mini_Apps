@@ -1,7 +1,8 @@
 /* APRS NG: APRS on the radio alone, for the Baofeng UV-5R Mini with Open UV-5R Mini 1.0.29 or newer. By PP5PK.
  *
- * 0.1 receives. The receiver's audio comes from inside the radio (no wire to solder). The capture interrupt only puts it in a
- * ring; the tones are decoded in the app's tick (afsk_rx.c, ng_hdlc.c), and ng_packet.c says what a packet means. */
+ * It receives, lists stations and messages, and alerts; it does not transmit yet. The receiver's audio comes from inside the radio (no wire to solder). The capture interrupt only puts it in a
+ * ring; the tones are decoded in the app's tick (afsk_rx.c, ng_hdlc.c), and ng_packet.c says what a packet means, ng_alert.c which
+ * ones to tell about. */
 #include "app/userapp.h"
 #include "app/scratch.h"
 #include "board.h"
@@ -12,11 +13,13 @@
 #include "driver/wire.h"
 #include "platform/jl_sdk/bt_le.h"
 #include "platform/jl_sdk/fmrx.h"
+#include "ui/textentry.h"
 #include "afsk_rx.h"
+#include "ng_alert.h"
 #include "ng_hdlc.h"
 #include "ng_packet.h"
 
-#define APP_VERSION "0.4"
+#define APP_VERSION "0.5"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -26,8 +29,11 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 
 /* ------------------------------------------------------------------------------------------------ what is kept */
 #define STATIONS  24u
-#define SAVE_KEY  0x474E3031u            /* "10NG": the layout of Settings */
-#define LIST_KEY  0x4C4E3031u
+#define MESSAGES  16u
+#define CALLS     20u
+#define SAVE_KEY  0x474E3032u            /* "20NG": the layout of Saved */
+#define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
+#define KEPT_KEY  0x4B4E3032u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -36,20 +42,54 @@ typedef struct {
 	uint32_t freq;                       /* 10 Hz */
 	int32_t  lat, lon;                   /* 1/100 minutes */
 	uint8_t  has_pos, mode, spare[2];
+} RadioSet;
+
+typedef struct {
+	uint32_t freq;
+	int32_t  lat, lon;
+	uint8_t  has_pos, mode;
+	uint8_t  rule;                       /* BEACON ALERT: AL_ALL ... */
+	uint8_t  new_after;                  /* hours */
+	uint16_t moved_by;                   /* 100 m */
+	uint8_t  own, line;                  /* OWN BEACON; BEACON VIEW: only a line */
+	uint8_t  bcn_time, msg_time;         /* which of BCN_S and MSG_S */
+	uint8_t  calls, msgs;                /* how many there are of each */
+	char     call[PK_CALL];              /* "" not set */
 } Settings;
+static const uint8_t BCN_S[3] = { 3, 5, 10 }, MSG_S[3] = { 10, 30, 0 };   /* 0: until a key */
+
+enum { M_READ = 1, M_SHOWN = 2, M_OLD = 4 };       /* M_OLD: from before the radio was turned on, ms says nothing */
+typedef struct {
+	uint32_t ms;
+	char     from[PK_CALL], no[6], text[68];
+	uint8_t  flags;
+} Msg;
+
+typedef struct {                         /* what the flash keeps */
+	Settings set;
+	CallItem calls[CALLS];
+	Msg      msgs[MESSAGES];             /* the newest first */
+} Saved;
+_Static_assert(sizeof(Saved) <= 4076u, "one record of the system's store");
 
 typedef struct {
 	uint32_t ms;                         /* gAppsUptimeMs when it was last heard */
+	uint32_t bcn_ms;                     /* and when with a beacon, if had_bcn */
+	int32_t  ref_lat, ref_lon;           /* where it was at its last alert, if has_ref: MOVED BY counts from there */
+	uint8_t  had_bcn, has_ref;
 	Packet   p;
 } Station;
 
-/* In the scratch RAM, which outlives the app: the system clears an app's own RAM each time one opens. */
+/* In the scratch RAM, which outlives the app: the system clears an app's own RAM each time one opens. What is not in the
+ * flash yet is safe here too when the app closes. */
 typedef struct {
-	uint32_t key;
+	uint32_t key, stamp;                 /* stamp: gAppsUptimeMs then; later than now means that the radio started again */
 	uint16_t sum, n;
+	uint32_t unsaved;
+	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
-} List;
-_Static_assert(sizeof(List) <= 0x3000u, "the list and the scratch RAM");
+} Kept;
+_Static_assert(sizeof(Kept) <= 0x3000u, "what is kept and the scratch RAM");
 
 /* ------------------------------------------------------------------------------------------------ while it is open */
 #define BLOCKS 128u                      /* of 32 samples: 170 ms, for a tick that comes late */
@@ -61,13 +101,20 @@ typedef struct {
 	Hdlc     hd[AF_SL];
 	char     line[11][22], shown[11][22];
 	uint16_t color[11], shown_color[11];
+	TextEntry_t te;
+	char     ty[PK_CALL];                /* the text typed */
+	Packet   al;                         /* the beacon of the alert */
+	char     note[22];                   /* a line for some seconds over the last one of a list */
 } Work;
 
-enum { V_LIST, V_STATION, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_LEVEL, V_HELP };
+enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_CALL, V_GRID, V_ADD, V_CALLS,
+	V_LEVEL, V_HELP, V_BYE };
+#define BYE_MS 3000u                     /* how long it says that it closes */
+enum { NO_ALERT, A_BEACON, A_OWN, A_MSG };
 
 static Work *s_w;
-static List *s_list;
-static Settings s_set;
+static Kept *s_list;
+#define s_set (s_list->v.set)
 static volatile uint32_t s_in, s_over;   /* blocks put in; blocks that found no room */
 static volatile uint32_t s_out;
 static int16_t  s_last_x;
@@ -78,7 +125,15 @@ static const char *s_why;                /* it does not receive because */
 static bool     s_bt_link;               /* somebody was connected when it opened */
 static uint8_t  s_view, s_top, s_sel_row;
 static char     s_sel[PK_CALL];          /* the station marked: it stays marked when the list moves */
-static bool     s_full, s_dirty, s_save;
+static bool     s_full, s_dirty;
+#define s_save (s_list->unsaved)
+static uint8_t  s_alert, s_al_why;       /* what is over the screen now, and for a beacon what al_decide said */
+static uint32_t s_al_ms, s_note_ms;      /* since when */
+static uint8_t  s_al_msg;                /* which message */
+static uint8_t  s_bye_from;              /* the list where EXIT was pressed */
+static uint32_t s_bye_ms;
+static uint8_t  s_page, s_msg, s_msg_top, s_call, s_call_top;
+static bool     s_note;
 static uint32_t s_key_ms, s_draw_ms, s_save_ms;
 static char     s_type[8];
 static uint8_t  s_typed;
@@ -270,13 +325,26 @@ static void bt_quiet(void)
 static uint16_t list_sum(void)
 {
 	uint32_t a = 1, b = 0;
-	const uint8_t *p = (const uint8_t *)s_list->s;
+	const uint8_t *p = (const uint8_t *)&s_list->v;
 
-	for (unsigned i = s_list->n * sizeof(Station); i; i--) {
+	for (unsigned i = sizeof(Saved) + s_list->n * sizeof(Station); i; i--) {
 		a = (a + *p++) & 0xFFu;
 		b = (b + a) & 0xFFu;
 	}
 	return (uint16_t)(b << 8 | a);
+}
+
+static void seal(void)
+{
+	s_list->stamp = gAppsUptimeMs;
+	s_list->sum = list_sum();
+}
+
+static void changed(void)
+{
+	s_save = 1;
+	s_dirty = true;
+	seal();
 }
 
 static bool same(const char *a, const char *b)
@@ -308,6 +376,67 @@ static void mark(int i)
 		memcpy(s_sel, s_list->s[i].p.call, sizeof s_sel);
 }
 
+static bool typing(void) { return (s_view >= V_FREQ && s_view <= V_ADD) || s_view == V_BYE; }   /* alerts wait */
+
+static void alert(uint8_t what)
+{
+	s_alert = what;
+	s_al_ms = gAppsUptimeMs;
+	s_full = true;
+	APP_Notify();                            /* the screen on, the green LED three times */
+}
+
+static void alert_end(void)
+{
+	s_alert = NO_ALERT;
+	s_full = true;
+}
+
+static void note(const char *t);
+static void note_beacon(const Packet *p, unsigned why);
+
+static bool one_and_the_same(const Packet *a, const Packet *b)   /* the same beacon, by another way */
+{
+	return a->kind == b->kind && a->speed == b->speed && a->course == b->course && same(a->text, b->text)
+	       && (!a->has_pos || (a->lat == b->lat && a->lon == b->lon));
+}
+
+/* s: the station with this beacon already in it. before: how it was, 0 if it was not in the list. */
+static void beacon(Station *s, const Station *before, const Packet *p)
+{
+	uint32_t now = gAppsUptimeMs;
+	unsigned way, why;
+	bool seen = before && before->had_bcn, fresh, moved, again;
+
+	fresh = !seen || now - before->bcn_ms >= s_set.new_after * 3600000u;
+	again = seen && now - before->bcn_ms < 30000u && one_and_the_same(p, &before->p);
+	moved = s->p.has_pos && s->has_ref && pk_distance(s->ref_lat, s->ref_lon, s->p.lat, s->p.lon, &way) >= s_set.moved_by * 100u;
+	s->had_bcn = 1;
+	s->bcn_ms = now;
+	if (s_set.call[0] && same(p->call, s_set.call)) {
+		if (s_set.own && !again && s_alert != A_MSG && !typing()) {
+			s_w->al = *p;
+			alert(A_OWN);
+		}
+		return;
+	}
+	why = al_decide(s_set.rule, al_listed(s_list->v.calls, s_set.calls, p->call), fresh, moved, again);
+	if (s->p.has_pos && (!s->has_ref || why != AL_QUIET)) {
+		s->ref_lat = s->p.lat;
+		s->ref_lon = s->p.lon;
+		s->has_ref = 1;
+	}
+	if (why == AL_QUIET || s_alert == A_MSG || typing())
+		return;
+	if (s_set.line)
+		note_beacon(&s->p, why);
+	else {
+		s_w->al = s->p;
+		s_al_why = (uint8_t)why;
+		alert(A_BEACON);
+	}
+}
+
 static void heard(const Packet *p)
 {
 	int at = find(p->call);
@@ -331,12 +460,79 @@ static void heard(const Packet *p)
 		}
 		if (!n.text[0])
 			memcpy(n.text, was.p.text, sizeof n.text);
+		s[0] = was;
 		s[0].p = n;
-	} else
+	} else {
+		memset(&s[0], 0, sizeof s[0]);
 		s[0].p = *p;
+	}
 	s[0].ms = gAppsUptimeMs;
-	s_list->sum = list_sum();
+	if (p->kind != PK_MESSAGE && p->kind != PK_OTHER)
+		beacon(&s[0], known ? &was : 0, p);
+	seal();
 	s_dirty = true;
+}
+
+/* ------------------------------------------------------------------------------------------------ messages */
+static unsigned unread(void)
+{
+	unsigned n = 0;
+
+	for (unsigned i = 0; i < s_set.msgs; i++)
+		n += !(s_list->v.msgs[i].flags & M_READ);
+	return n;
+}
+
+static void message(const char *from, const PkMessage *t)
+{
+	Msg *m = s_list->v.msgs;
+	uint32_t now = gAppsUptimeMs;
+
+	/* Without an ACK it comes again. A text with no number may be meant twice, so for that one the time is shorter. */
+	for (unsigned i = 0; i < s_set.msgs; i++)
+		if (!(m[i].flags & M_OLD) && same(m[i].from, from) && same(m[i].no, t->no) && same(m[i].text, t->text)
+		    && now - m[i].ms < (t->no[0] ? 3600000u : 600000u))
+			return;
+	if (s_set.msgs < MESSAGES)
+		s_set.msgs++;
+	for (unsigned i = s_set.msgs - 1u; i; i--)
+		m[i] = m[i - 1u];
+	memset(&m[0], 0, sizeof m[0]);
+	memcpy(m[0].from, from, sizeof m[0].from);
+	memcpy(m[0].no, t->no, sizeof m[0].no);
+	memcpy(m[0].text, t->text, sizeof m[0].text);
+	m[0].ms = now;
+	if (s_msg + 1u < s_set.msgs && (s_view == V_MSG || s_msg))   /* the one marked stays marked */
+		s_msg++;
+	if (s_alert == A_MSG && s_al_msg + 1u < s_set.msgs)
+		s_al_msg++;
+	changed();
+}
+
+/* Those that were not shown yet, the oldest first, when there is nothing being typed and none on the screen. */
+static void show_alerts(void)
+{
+	uint32_t on = gAppsUptimeMs - s_al_ms;
+	Msg *m = s_list->v.msgs;
+
+	if (s_alert == A_MSG && MSG_S[s_set.msg_time] && on >= MSG_S[s_set.msg_time] * 1000u)
+		alert_end();                         /* nobody closed it: it stays NEW */
+	else if ((s_alert == A_BEACON || s_alert == A_OWN) && on >= BCN_S[s_set.bcn_time] * 1000u)
+		alert_end();
+	if (s_note && gAppsUptimeMs - s_note_ms >= BCN_S[s_set.bcn_time] * 1000u) {
+		s_note = false;
+		s_dirty = true;
+	}
+	if (s_alert == A_MSG || typing())
+		return;
+	for (unsigned i = s_set.msgs; i--; )
+		if (!(m[i].flags & M_SHOWN)) {
+			m[i].flags |= M_SHOWN;
+			s_al_msg = (uint8_t)i;
+			alert(A_MSG);
+			changed();
+			return;
+		}
 }
 
 /* ------------------------------------------------------------------------------------------------ receiving */
@@ -347,6 +543,7 @@ static void frame(const uint8_t *b, unsigned n, bool mended)
 	uint16_t sum = sum16(b, n);
 	uint32_t now = gAppsUptimeMs;
 	Packet p;
+	PkMessage m;
 
 	for (unsigned i = 0; i < 4u; i++)        /* the other slicers have it too */
 		if (s_last_sum[i] == sum && s_last_ms[i] && now - s_last_ms[i] < 1500u)
@@ -360,8 +557,11 @@ static void frame(const uint8_t *b, unsigned n, bool mended)
 		if (mended)
 			s_fix[s_set.mode]++;
 	}
-	if (pk_parse(b, n, &p))
+	if (pk_parse(b, n, &p, &m)) {
 		heard(&p);
+		if (p.kind == PK_MESSAGE && !m.reply && s_set.call[0] && same(p.to, s_set.call))
+			message(p.call, &m);
+	}
 	s_dirty = true;
 }
 
@@ -461,20 +661,33 @@ static const StorageFeature_t *store(void) { return (const StorageFeature_t *)SY
 static void load(void)
 {
 	const StorageFeature_t *st = store();
+	Saved *v = &s_list->v;
+	RadioSet old;
 
-	if (st && st->load(SAVE_KEY, &s_set, sizeof s_set) == sizeof s_set && s_set.freq >= 13000000u && s_set.freq <= 17400000u)
-		s_set.mode %= MODES;
-	else {
-		memset(&s_set, 0, sizeof s_set);
-		s_set.freq = 14557000u;
-		s_set.mode = MODE_FLAT | MODE_FIX;
+	if (!st || st->load(SAVE_KEY, v, sizeof *v) != sizeof *v || v->set.freq < 13000000u || v->set.freq > 17400000u
+	    || v->set.calls > CALLS || v->set.msgs > MESSAGES) {
+		memset(v, 0, sizeof *v);
+		v->set.freq = 14557000u;
+		v->set.mode = MODE_FLAT | MODE_FIX;
+		v->set.new_after = 12;
+		v->set.moved_by = 5;
+		v->set.bcn_time = 1;
+		v->set.msg_time = 2;
+		if (st && st->load(SAVE_OLD, &old, sizeof old) == sizeof old && old.freq >= 13000000u && old.freq <= 17400000u) {
+			v->set.freq = old.freq;
+			v->set.lat = old.lat;
+			v->set.lon = old.lon;
+			v->set.has_pos = old.has_pos;
+			v->set.mode = old.mode;
+		}
 	}
-}
-
-static void changed(void)
-{
-	s_save = true;
-	s_dirty = true;
+	v->set.mode %= MODES;
+	v->set.rule %= AL_RULES;
+	v->set.bcn_time %= 3u;
+	v->set.msg_time %= 3u;
+	v->set.call[PK_CALL - 1u] = 0;
+	for (unsigned i = 0; i < v->set.msgs; i++)
+		v->msgs[i].flags |= M_OLD;
 }
 
 static void save(bool now)                  /* writing holds the radio up: not during a packet */
@@ -484,8 +697,8 @@ static void save(bool now)                  /* writing holds the radio up: not d
 	if (!s_save || (!now && (s_active || gAppsUptimeMs - s_key_ms < 1000u || gAppsUptimeMs - s_save_ms < 1000u)))
 		return;
 	s_save_ms = gAppsUptimeMs;
-	if (!st || st->save(SAVE_KEY, &s_set, sizeof s_set) == sizeof s_set)
-		s_save = false;                      /* else again in a second: the system takes one in 5 s */
+	if (!st || st->save(SAVE_KEY, &s_list->v, sizeof(Saved)) == sizeof(Saved))
+		s_save = 0;                          /* else again in a second: the system takes one in 5 s */
 }
 
 /* ------------------------------------------------------------------------------------------------ texts */
@@ -555,7 +768,7 @@ static char *put_km(char *o, uint32_t m)
 		*o++ = (char)('0' + m % 10u);
 	} else
 		o = put_n(o, (m + 500u) / 1000u);
-	return put(o, "KM");
+	return put(o, m < 9999500u ? "KM" : "K");   /* 6 characters at most */
 }
 
 static char *put_freq(char *o, uint32_t f)
@@ -592,17 +805,61 @@ static char *put_degrees(char *o, int32_t v, bool lon)
 
 static void ink(int r, uint16_t c) { s_w->color[r + 1] = c; }
 
-static const char *title(void)
+static void note(const char *t)              /* 20 at most */
 {
+	put(s_w->note, t);
+	s_note = true;
+	s_note_ms = gAppsUptimeMs;
+	s_dirty = true;
+}
+
+static bool put_way(char *o, const Packet *p, bool way_too)   /* how far, if both positions are known */
+{
+	unsigned way;
+
+	if (!p->has_pos || !s_set.has_pos)
+		return false;
+	o = put_km(o, pk_distance(s_set.lat, s_set.lon, p->lat, p->lon, &way));
+	if (way_too)
+		put(put(o, "  "), PK_WAYS[way]);
+	return true;
+}
+
+static void note_beacon(const Packet *p, unsigned why)
+{
+	char t[22], b[12], *o = put(t, why == AL_IS_NEW ? "NEW " : why == AL_HAS_MOVED ? "MOV " : "BCN ");
+
+	if (!put_way(b, p, false))
+		put(b, "--");
+	put_right(put_col(o, p->call, 9), b, 7);
+	note(t);
+}
+
+static const char *title(void)               /* 14 characters with what stands at its right: the battery is there too */
+{
+	switch (s_alert) {
+	case A_BEACON: return s_al_why == AL_IS_NEW ? "NEW STATION" : s_al_why == AL_HAS_MOVED ? "IT MOVED" : "BEACON";
+	case A_OWN:    return "MY BEACON";
+	case A_MSG:    return "MSG FOR YOU";
+	}
 	switch (s_view) {
 	case V_LIST:    return "BEACONS";
 	case V_STATION: return s_list->n ? s_list->s[marked()].p.call : "STATION";
-	case V_SETUP:   return "SETUP";
+	case V_MSGS:    return "MESSAGES";
+	case V_MSG:     return s_list->v.msgs[s_msg].from;
+	case V_SETUP:   return s_page == 0 ? "STATION" : s_page == 1u ? "ALERTS" : "RADIO";
 	case V_MODE:    return "RX MODE";
 	case V_FREQ:    return "FREQUENCY";
 	case V_LAT:     return "LATITUDE";
 	case V_LON:     return "LONGITUDE";
+	case V_HOURS:   return "NEW AFTER";
+	case V_KM:      return "MOVED BY";
+	case V_CALL:    return "MY CALLSIGN";
+	case V_GRID:    return "LOCATOR";
+	case V_ADD:     return "ADD CALL";
+	case V_CALLS:   return "CALL LIST";
 	case V_LEVEL:   return "LEVEL";
+	case V_BYE:     return "APRS NG";
 	default:        return "HELP";
 	}
 }
@@ -634,58 +891,149 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 	}
 }
 
+/* the last three rows of both lists */
+static void draw_foot(const char *keys)
+{
+	unsigned n = unread();
+
+	if (n && s_view == V_LIST) {
+		put(put_n(L(7), n), " NEW MSG: KEY *");
+		ink(7, COLOR_ACCENT);
+	} else if (!s_set.has_pos && s_list->n && s_view == V_LIST) {
+		put(L(7), "SET POSITION: KEY 0");
+		ink(7, COLOR_WARN);
+	}
+	say_state(8);
+	put(L(9), s_note ? s_w->note : keys);
+	ink(9, s_note ? COLOR_ACCENT : COLOR_DIM);
+}
+
+static uint8_t scrolled(uint8_t top, unsigned sel, unsigned rows)
+{
+	return (uint8_t)(sel < top ? sel : sel >= top + rows ? sel - rows + 1u : top);
+}
+
 static void draw_list(void)
 {
-	int sel = marked();
+	unsigned sel = (unsigned)marked();
 	char b[12], *o;
 
 	if (s_list->n) {
-		o = put_n(L(-1), (uint32_t)sel + 1u);
+		o = put_n(L(-1), sel + 1u);
 		put_n(put(o, "/"), s_list->n);
 	}
-	if (sel < s_top)
-		s_top = (uint8_t)sel;
-	if (sel >= s_top + (int)ROWS)
-		s_top = (uint8_t)(sel - (int)ROWS + 1);
+	s_top = scrolled(s_top, sel, ROWS);
 	for (unsigned r = 0; r < ROWS && s_top + r < s_list->n; r++) {
 		const Station *s = &s_list->s[s_top + r];
-		unsigned way;
 
-		o = put(L(r), (int)(s_top + r) == sel ? ">" : " ");
+		o = put(L(r), s_top + r == sel ? ">" : " ");
 		o = put_col(o, s->p.call, 9);
-		if (s->p.has_pos && s_set.has_pos)
-			put_km(b, pk_distance(s_set.lat, s_set.lon, s->p.lat, s->p.lon, &way));
-		else
+		if (!put_way(b, &s->p, false))
 			put(b, "--");
 		o = put_right(o, b, 6);
 		put_age(b, s->ms);
 		put_right(o, b, 4);
-		ink((int)r, (int)(s_top + r) == sel ? COLOR_RX : COLOR_TEXT);
+		ink((int)r, s_top + r == sel ? COLOR_RX : COLOR_TEXT);
 	}
 	if (!s_list->n) {
 		put(L(2), "NO STATION YET");
 		put(L(4), "WAITING FOR PACKETS");
 		ink(4, COLOR_DIM);
-	} else if (!s_set.has_pos) {
-		put(L(7), "POSITION: KEYS 0 3");
-		ink(7, COLOR_WARN);
 	}
-	say_state(8);
-	put(L(9), "MENU OPEN    0 SETUP");
+	draw_foot("0 SETUP   * MESSAGES");
+}
+
+static const char *msg_state(const Msg *m) { return m->flags & M_READ ? "READ" : "NEW"; }
+
+static void draw_msgs(void)
+{
+	char b[12], *o;
+	unsigned n = unread();
+
+	if (n)
+		put(put_n(L(-1), n), " NEW");
+	if (s_set.msgs && s_msg >= s_set.msgs)
+		s_msg = (uint8_t)(s_set.msgs - 1u);
+	s_msg_top = scrolled(s_msg_top, s_msg, 4);
+	for (unsigned r = 0; r < 4u && s_msg_top + r < s_set.msgs; r++) {
+		const Msg *m = &s_list->v.msgs[s_msg_top + r];
+		bool on = s_msg_top + r == s_msg;
+
+		o = put(L(r * 2), on ? ">" : " ");
+		o = put_col(put_col(o, m->from, 10), msg_state(m), 4);
+		if (m->flags & M_OLD)
+			put(b, "--");
+		else
+			put_age(b, m->ms);
+		put_right(o, b, 5);
+		ink((int)r * 2, on ? COLOR_RX : COLOR_TEXT);
+		o = put(L(r * 2 + 1), "  ");
+		for (unsigned i = 0; i < 18u && m->text[i]; i++)
+			*o++ = m->text[i];
+		*o = 0;
+		ink((int)r * 2 + 1, m->flags & M_READ ? COLOR_DIM : COLOR_TEXT);
+	}
+	if (!s_set.call[0]) {
+		put(L(s_set.msgs ? 7 : 2), "SET YOUR CALL: KEY 0");
+		ink(s_set.msgs ? 7 : 2, COLOR_WARN);
+	} else if (!s_set.msgs) {
+		put(L(2), "NO MESSAGE YET");
+		put(put(L(4), "FOR "), s_set.call);
+		ink(4, COLOR_DIM);
+	}
+	draw_foot("0 SETUP    * BEACONS");
+}
+
+/* 20 a row, broken at a space if there is one in its second half; returns the row after it */
+static unsigned wrap(unsigned r, unsigned end, const char *t)
+{
+	unsigned n;
+
+	for (; *t && r < end; r++) {
+		for (n = 0; n < 20u && t[n]; n++)
+			;
+		if (t[n] && t[n] != ' ') {
+			unsigned k = n;
+
+			while (k > 10u && t[k - 1u] != ' ')
+				k--;
+			if (k > 10u)
+				n = k;
+		}
+		memcpy(L(r), t, n);
+		L(r)[n] = 0;
+		t += n;
+		while (*t == ' ')
+			t++;
+	}
+	return r;
+}
+
+static void draw_msg(void)
+{
+	const Msg *m = &s_list->v.msgs[s_msg];
+	char *o;
+
+	put_n(put(put_n(L(-1), s_msg + 1u), "/"), s_set.msgs);
+	if (m->flags & M_OLD)
+		put(L(0), "BEFORE POWER ON");
+	else {
+		o = put_age(L(0), m->ms);
+		if (gAppsUptimeMs - m->ms >= 60000u)
+			put(o, " AGO");
+	}
+	ink(0, COLOR_DIM);
+	(void)wrap(2, 8, m->text);
+	put(L(9), "UP/DOWN    EXIT BACK");
 	ink(9, COLOR_DIM);
 }
 
-static void draw_station(void)
+/* what a packet says, from row r to row 8 */
+static void draw_packet(const Packet *p, unsigned r, bool all)
 {
-	const Station *s = &s_list->s[marked()];
-	const Packet *p = &s->p;
 	const char *name;
-	unsigned way, r = 0, at, n;
 	char *o;
 
-	if (!s_list->n)
-		return;
-	put_age(L(-1), s->ms);
 	if (p->kind == PK_OBJECT)
 		put(L(r), "OBJECT");
 	else if (!p->has_pos)
@@ -699,12 +1047,9 @@ static void draw_station(void)
 		*o = 0;
 	}
 	ink((int)r++, COLOR_ACCENT);
-	if (p->has_pos && s_set.has_pos) {
-		o = put_km(L(r), pk_distance(s_set.lat, s_set.lon, p->lat, p->lon, &way));
-		put(put(o, "  "), PK_WAYS[way]);
+	if (put_way(L(r), p, true))
 		r++;
-	}
-	if (p->has_pos) {
+	if (p->has_pos && all) {
 		o = put_degrees(L(r), p->lat, false);
 		put_degrees(put(o, " "), p->lon, true);
 		ink((int)r++, COLOR_DIM);
@@ -714,63 +1059,199 @@ static void draw_station(void)
 		put(o, PK_WAYS[(p->course * 2u + 45u) / 90u % 8u]);
 		r++;
 	}
-	if (p->has_alt) {
+	if (p->has_alt && all) {
 		o = put(L(r), "ALTITUDE ");
 		if (p->alt < 0)
 			*o++ = '-';
 		put(put_n(o, (uint32_t)(p->alt < 0 ? -p->alt : p->alt)), "M");
 		r++;
 	}
-	if (p->via[0]) {
+	if (p->via[0] && all) {
 		put(put(L(r), p->kind == PK_OBJECT ? "FROM " : p->inet ? "IGATE " : "VIA "), p->via);
 		ink((int)r++, COLOR_DIM);
 	}
-	for (at = 0; p->text[at] && r < 9u; r++) {   /* 20 a row, broken at a space if there is one in its second half */
-		for (n = 0; n < 20u && p->text[at + n]; n++)
-			;
-		if (p->text[at + n] && p->text[at + n] != ' ') {
-			unsigned k = n;
+	(void)wrap(r, 9, p->text);
+}
 
-			while (k > 10u && p->text[at + k - 1u] != ' ')
-				k--;
-			if (k > 10u)
-				n = k;
-		}
-		memcpy(L(r), &p->text[at], n);
-		L(r)[n] = 0;
-		at += n;
-		while (p->text[at] == ' ')
-			at++;
-	}
-	put(L(9), "UP/DOWN    EXIT BACK");
+static void draw_station(void)
+{
+	const Station *s = &s_list->s[marked()];
+	unsigned what;
+
+	if (!s_list->n)
+		return;
+	put_age(L(-1), s->ms);
+	draw_packet(&s->p, 0, true);
+	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
+	put(L(9), what == AL_ALWAYS ? "4 ALERT: ALWAYS" : what == AL_NEVER ? "4 ALERT: NEVER" : "4 ALERT: NORMAL");
 	ink(9, COLOR_DIM);
+}
+
+static void draw_alert(void)
+{
+	unsigned s = s_alert == A_MSG ? MSG_S[s_set.msg_time] : BCN_S[s_set.bcn_time], on = (gAppsUptimeMs - s_al_ms) / 1000u, n = 0;
+	const Msg *m = &s_list->v.msgs[s_al_msg];
+
+	if (s)
+		put(put_n(L(-1), on < s ? s - on : 1u), "S");
+	if (s_alert == A_MSG) {
+		put(L(0), m->from);
+		(void)wrap(2, 8, m->text);
+		for (unsigned i = 0; i < s_set.msgs; i++)
+			n += !(s_list->v.msgs[i].flags & M_SHOWN);
+		if (n) {
+			put(put_n(L(8), n), " MORE AFTER THIS");
+			ink(8, COLOR_DIM);
+		}
+		put(L(9), "MENU OPEN EXIT CLOSE");
+	} else if (s_alert == A_OWN) {
+		if (s_w->al.via[0])
+			put(put(L(0), "HEARD VIA "), s_w->al.via);
+		else
+			put(L(0), "HEARD DIRECTLY");
+		put(L(9), "EXIT CLOSE");
+	} else {
+		put(L(0), s_w->al.call);
+		draw_packet(&s_w->al, 1, false);
+		put(L(9), "MENU OPEN EXIT CLOSE");
+	}
+	ink(0, COLOR_RX);
+	ink(9, COLOR_DIM);
+}
+
+static const uint8_t PAGE_ROWS[3] = { 3, 8, 3 };
+static const char *const RULE_NAME[AL_RULES] = { "ALL", "NEW", "MOVED", "OFF" };
+
+/* >1 LABEL      VALUE */
+static void setup_row(int at, unsigned r, const char *label, const char *value)
+{
+	char *o = put(L(at), r == s_sel_row ? ">" : " ");
+	unsigned n = 0;
+
+	while (label[n])
+		n++;
+	o = put(put(put_n(o, r + 1u), " "), label);
+	put_right(o, value, 17u - n);
+	ink(at, r == s_sel_row ? COLOR_RX : COLOR_TEXT);
 }
 
 static void draw_setup(void)
 {
+	char b[12], far[12], *o;
+
+	put(put_n(L(-1), s_page + 1u), "/3");
+	if (s_page == 0) {
+		setup_row(0, 0, "CALL", s_set.call[0] ? s_set.call : "NONE");
+		setup_row(2, 1, "POSITION", s_set.has_pos ? "" : "NONE");
+		b[0] = 0;
+		if (s_set.has_pos) {
+			o = put_degrees(put(L(3), " "), s_set.lat, false);
+			put_degrees(put(o, " "), s_set.lon, true);
+			ink(3, COLOR_DIM);
+			pk_to_grid(b, s_set.lat, s_set.lon);
+		}
+		setup_row(5, 2, "LOCATOR", b);
+	} else if (s_page == 1u) {
+		setup_row(0, 0, "BEACONS", RULE_NAME[s_set.rule]);
+		put(put_n(b, s_set.new_after), "H");
+		setup_row(1, 1, "NEW AFTER", b);
+		o = put(put_n(far, s_set.moved_by / 10u), ".");
+		put(put_n(o, s_set.moved_by % 10u), "KM");
+		setup_row(2, 2, "MOVED BY", far);
+		setup_row(3, 3, "OWN BEACON", s_set.own ? "ON" : "OFF");
+		put_n(b, s_set.calls);
+		setup_row(4, 4, "CALL LIST", b);
+		setup_row(5, 5, "BEACON VIEW", s_set.line ? "LINE" : "FULL");
+		put(put_n(b, BCN_S[s_set.bcn_time]), "S");
+		setup_row(6, 6, "BEACON TIME", b);
+		if (MSG_S[s_set.msg_time])
+			put(put_n(b, MSG_S[s_set.msg_time]), "S");
+		else
+			put(b, "HOLD");
+		setup_row(7, 7, "MSG TIME", b);
+		if (s_sel_row == 0)
+			switch (s_set.rule) {
+			case AL_ALL: put(L(8), "EVERY BEACON"); break;
+			case AL_NEW: put(put_n(put(L(8), "NOT HEARD FOR "), s_set.new_after), "H"); break;
+			case AL_MOVED: put(put(L(8), "NEW OR MOVED "), far); break;
+			default: put(L(8), "ONLY THE CALL LIST");
+			}
+		ink(8, COLOR_INFO);
+	} else {
+		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
+		put_freq(b, s_set.freq);
+		setup_row(2, 1, "FREQ", b);
+		setup_row(4, 2, "LEVEL, COUNTERS", "");
+	}
+	if (s_page != 1u) {
+		put(put(L(8), "APRS NG "), APP_VERSION);
+		ink(8, COLOR_DIM);
+	}
+	put(L(9), "MENU CHANGE   * PAGE");
+	ink(9, COLOR_DIM);
+}
+
+static void draw_calls(void)
+{
 	char *o;
 
-	for (unsigned r = 0; r < 4u; r++) {
-		o = put(L(r * 2), r == s_sel_row ? ">" : " ");
-		o = put(put_n(o, r + 1u), " ");
-		switch (r) {
-		case 0: put(put(o, "RX MODE  "), MODE_NAME[s_set.mode]); break;
-		case 1: put_freq(put(o, "FREQ  "), s_set.freq); break;
-		case 2:
-			put(o, s_set.has_pos ? "MY POSITION" : "MY POSITION: NONE");
-			if (s_set.has_pos) {
-				o = put_degrees(put(L(5), " "), s_set.lat, false);
-				put_degrees(put(o, " "), s_set.lon, true);
-				ink(5, COLOR_DIM);
-			}
-			break;
-		default: put(o, "LEVEL, COUNTERS");
-		}
-		ink((int)r * 2, r == s_sel_row ? COLOR_RX : COLOR_TEXT);
+	put(put_n(L(-1), s_set.calls), "/20");
+	if (s_call >= s_set.calls)
+		s_call = (uint8_t)(s_set.calls ? s_set.calls - 1u : 0u);
+	s_call_top = scrolled(s_call_top, s_call, 8);
+	for (unsigned r = 0; r < 8u && s_call_top + r < s_set.calls; r++) {
+		const CallItem *c = &s_list->v.calls[s_call_top + r];
+		bool on = s_call_top + r == s_call;
+
+		o = put_col(put(L(r), on ? ">" : " "), c->call, 12);
+		put_right(o, c->what == AL_ALWAYS ? "ALWAYS" : "NEVER", 7);
+		ink((int)r, on ? COLOR_RX : COLOR_TEXT);
 	}
-	put(put(L(8), "APRS NG "), APP_VERSION);
+	if (!s_set.calls)
+		put(L(2), "THE LIST IS EMPTY");
+	put(L(8), "1 ADD     2 ANY SSID");
+	put(L(9), "3 DELETE MENU CHANGE");
 	ink(8, COLOR_DIM);
-	put(L(9), "MENU OPEN  EXIT BACK");
+	ink(9, COLOR_DIM);
+}
+
+static void draw_text(void)
+{
+	put(L(-1), TEXT_ModeName(&s_w->te));
+	TEXT_Line(&s_w->te, L(2), 20);
+	ink(2, COLOR_ACCENT);
+	if (s_bad) {
+		put(L(4), s_view == V_CALL ? "NOT A CALLSIGN" : s_view == V_GRID ? "NOT A LOCATOR" : "2 LETTERS OR MORE");
+		ink(4, COLOR_WARN);
+	} else
+		put(L(4), s_view == V_CALL ? "WITH SSID: PP5ABC-7" : s_view == V_GRID ? "6 OR 8, AS GG53CV" : "PP5ABC-7, OR PP5");
+	put(L(6), "# LETTERS/NUMBERS");
+	put(L(7), "* DELETES");
+	put(L(9), "MENU OK    EXIT BACK");
+	ink(9, COLOR_DIM);
+}
+
+/* The digits come in from the right, as on a calculator. */
+static void draw_number(void)
+{
+	uint32_t v = 0;
+	char *o = L(2);
+
+	for (unsigned i = 0; i < s_typed; i++)
+		v = v * 10u + (uint32_t)(s_type[i] - '0');
+	if (s_view == V_KM) {
+		o = put(put_n(o, v / 10u), ".");
+		put(put_n(o, v % 10u), " KM");
+	} else
+		put(put_n(o, v), " HOURS");
+	ink(2, COLOR_ACCENT);
+	put(L(4), s_view == V_KM ? "0.1 TO 99.9" : "1 TO 99");
+	if (s_bad)
+		ink(4, COLOR_WARN);
+	if (s_view == V_KM)
+		put(L(5), "5 IS 0.5, 12 IS 1.2");
+	put(L(7), "* DELETES");
+	put(L(9), "MENU OK    EXIT BACK");
 	ink(9, COLOR_DIM);
 }
 
@@ -876,11 +1357,23 @@ static void draw_level(void)
 
 static void draw_help(void)
 {
-	static const char *const T[] = { "UP/DOWN  PICK", "MENU     OPEN", "0        SETUP", "7        LEVEL",
-		"EXIT     CLOSE", "", "THE SPEAKER IS OFF", "WHILE IT LISTENS.", "", "EXIT BACK" };
+	static const char *const T[] = { "UP/DOWN  PICK", "MENU     OPEN", "*        MESSAGES", "4        ALERT RULE",
+		"0        SETUP", "7        LEVEL", "EXIT     CLOSE", "THE SPEAKER IS OFF", "WHILE IT LISTENS.", "EXIT BACK" };
 
 	for (unsigned r = 0; r < sizeof T / sizeof T[0]; r++)
 		put(L(r), T[r]);
+	ink(9, COLOR_DIM);
+}
+
+static void draw_bye(void)
+{
+	put(L(1), "CLOSING THE APP");
+	ink(1, COLOR_ACCENT);
+	put(L(3), "NOTHING IS RECEIVED");
+	put(L(4), "UNTIL YOU OPEN IT");
+	put(L(8), "EXIT     CLOSE NOW");
+	put(L(9), "ANOTHER KEY  GO BACK");
+	ink(8, COLOR_DIM);
 	ink(9, COLOR_DIM);
 }
 
@@ -890,15 +1383,28 @@ static void compose(void)
 		s_w->line[r][0] = 0;
 		s_w->color[r] = COLOR_TEXT;
 	}
+	if (s_alert) {
+		draw_alert();
+		return;
+	}
 	switch (s_view) {
 	case V_LIST:    draw_list(); break;
 	case V_STATION: draw_station(); break;
+	case V_MSGS:    draw_msgs(); break;
+	case V_MSG:     draw_msg(); break;
+	case V_HOURS:
+	case V_KM:      draw_number(); break;
+	case V_CALL:
+	case V_GRID:
+	case V_ADD:     draw_text(); break;
+	case V_CALLS:   draw_calls(); break;
 	case V_SETUP:   draw_setup(); break;
 	case V_MODE:    draw_mode(); break;
 	case V_FREQ:
 	case V_LAT:
 	case V_LON:     draw_typing(); break;
 	case V_LEVEL:   draw_level(); break;
+	case V_BYE:     draw_bye(); break;
 	default:        draw_help();
 	}
 }
@@ -1021,26 +1527,277 @@ static void typing_key(KEY_Code_t k, int d)
 	}
 }
 
-static void open_row(unsigned r)
+static void type_text(uint8_t view, const char *now)
 {
-	s_sel_row = (uint8_t)r;
-	if (r == 0u) {
-		go(V_MODE);
-		s_sel_row = s_set.mode;
-	} else if (r == 1u)
-		go(V_FREQ);
-	else if (r == 2u) {
-		go(V_LAT);
-		s_neg = !s_set.has_pos || s_set.lat < 0;
-	} else
-		go(V_LEVEL);
+	go(view);
+	memset(s_w->ty, 0, sizeof s_w->ty);
+	put(s_w->ty, now);
+	TEXT_Start(&s_w->te, s_w->ty, view == V_GRID ? 8u : PK_CALL - 1u, TEXT_CALL);
+}
+
+static void number_key(KEY_Code_t k, int d)
+{
+	unsigned all = s_view == V_KM ? 3u : 2u;
+	uint32_t v = 0;
+
+	if (d >= 0) {
+		if (s_typed < all && (d || s_typed))
+			s_type[s_typed++] = (char)('0' + d);
+		s_bad = false;
+	} else if (k == KEY_STAR) {
+		if (s_typed)
+			s_typed--;
+	} else if (k == KEY_ACT_EXIT)
+		go(V_SETUP);
+	else if (k == KEY_ACT_MENU) {
+		for (unsigned i = 0; i < s_typed; i++)
+			v = v * 10u + (uint32_t)(s_type[i] - '0');
+		s_bad = !v;
+		if (!v)
+			return;
+		if (s_view == V_KM)
+			s_set.moved_by = (uint16_t)v;
+		else
+			s_set.new_after = (uint8_t)v;
+		changed();
+		go(V_SETUP);
+	}
+}
+
+static unsigned length(const char *t)
+{
+	unsigned n = 0;
+
+	while (t[n])
+		n++;
+	return n;
+}
+
+static int in_calls(const char *call)
+{
+	for (unsigned i = 0; i < s_set.calls; i++)
+		if (same(s_list->v.calls[i].call, call))
+			return (int)i;
+	return -1;
+}
+
+static void drop_call(unsigned at)
+{
+	CallItem *c = s_list->v.calls;
+
+	if (at >= s_set.calls)
+		return;
+	s_set.calls--;
+	for (unsigned i = at; i < s_set.calls; i++)
+		c[i] = c[i + 1u];
+	memset(&c[s_set.calls], 0, sizeof c[0]);
+	changed();
+}
+
+static bool add_call(const char *call)
+{
+	int at = in_calls(call);
+
+	if (at < 0 && s_set.calls >= CALLS)
+		return false;
+	if (at < 0) {
+		at = s_set.calls++;
+		put(s_list->v.calls[at].call, call);
+	}
+	s_list->v.calls[at].what = AL_ALWAYS;
+	s_call = (uint8_t)at;
+	changed();
+	return true;
+}
+
+static void next_rule(const char *call)       /* key 4: normal, ALWAYS, NEVER, normal */
+{
+	int at = in_calls(call);
+	char t[22];
+
+	if (at < 0 && !add_call(call)) {
+		note("CALL LIST IS FULL");
+		return;
+	}
+	if (at >= 0 && s_list->v.calls[at].what == AL_ALWAYS)
+		s_list->v.calls[at].what = AL_NEVER;
+	else if (at >= 0)
+		drop_call((unsigned)at);
+	changed();
+	put(put(put(t, call), ": "), at < 0 ? "ALWAYS" : in_calls(call) >= 0 ? "NEVER" : "NORMAL");
+	note(t);
+}
+
+static void any_ssid(void)                   /* PP5ABC-7 or PP5ABC to PP5ABC* and back */
+{
+	char t[PK_CALL], *c = s_list->v.calls[s_call].call;
+	unsigned n = 0;
+
+	if (s_call >= s_set.calls)
+		return;
+	while (c[n] && c[n] != '-' && c[n] != '*')
+		n++;
+	memset(t, 0, sizeof t);
+	memcpy(t, c, n);
+	if (c[n] != '*')
+		t[n] = '*';
+	else if (!al_is_call(t))                 /* PP5* has no other way to mean something */
+		return;
+	if (in_calls(t) >= 0)
+		return;
+	memcpy(c, t, sizeof t);
+	changed();
+}
+
+static void text_key(KEY_Code_t k)
+{
+	char *t = s_w->ty;
+	int32_t lat, lon;
+	uint8_t back = s_view == V_ADD ? V_CALLS : V_SETUP;
+
+	s_bad = false;
+	switch (TEXT_Key(&s_w->te, k, gAppsUptimeMs)) {
+	case TEXT_CANCEL:
+		go(back);
+		return;
+	case TEXT_DONE:
+		break;
+	default:
+		return;
+	}
+	if (s_view == V_CALL && (!t[0] || al_is_call(t))) {
+		memset(s_set.call, 0, sizeof s_set.call);
+		put(s_set.call, t);
+	} else if (s_view == V_GRID && pk_from_grid(t, &lat, &lon)) {
+		s_set.lat = lat;
+		s_set.lon = lon;
+		s_set.has_pos = 1;
+	} else if (s_view == V_ADD && length(t) >= 2u) {
+		if (!al_is_call(t) && length(t) < PK_CALL - 1u)
+			put(t + length(t), "*");
+		add_call(t);
+	} else {
+		s_bad = true;
+		TEXT_Start(&s_w->te, t, s_w->te.max, TEXT_CALL);
+		return;
+	}
+	changed();
+	go(back);
 }
 
 static uint8_t s_level_from;
 
+static void open_row(unsigned r)
+{
+	char b[12];
+
+	if (r >= PAGE_ROWS[s_page])
+		return;
+	s_sel_row = (uint8_t)r;
+	switch (s_page * 10u + r) {
+	case 0: type_text(V_CALL, s_set.call); return;
+	case 1:
+		go(V_LAT);
+		s_neg = !s_set.has_pos || s_set.lat < 0;
+		return;
+	case 2:
+		b[0] = 0;
+		if (s_set.has_pos)
+			pk_to_grid(b, s_set.lat, s_set.lon);
+		type_text(V_GRID, b);
+		return;
+	case 10: s_set.rule = (uint8_t)((s_set.rule + 1u) % AL_RULES); break;
+	case 11: go(V_HOURS); return;
+	case 12: go(V_KM); return;
+	case 13: s_set.own = !s_set.own; break;
+	case 14: go(V_CALLS); return;
+	case 15: s_set.line = !s_set.line; break;
+	case 16: s_set.bcn_time = (uint8_t)((s_set.bcn_time + 1u) % 3u); break;
+	case 17: s_set.msg_time = (uint8_t)((s_set.msg_time + 1u) % 3u); break;
+	case 20:
+		go(V_MODE);
+		s_sel_row = s_set.mode;
+		return;
+	case 21: go(V_FREQ); return;
+	default:
+		s_level_from = V_SETUP;
+		go(V_LEVEL);
+		return;
+	}
+	changed();
+}
+
+static void setup_key(KEY_Code_t k, int d)
+{
+	if (k == KEY_ACT_EXIT)
+		go(V_LIST);
+	else if (k == KEY_STAR) {
+		s_page = (uint8_t)((s_page + 1u) % 3u);
+		s_sel_row = 0;
+		s_full = true;
+	} else if (k == KEY_ACT_UP)
+		s_sel_row = (uint8_t)((s_sel_row + PAGE_ROWS[s_page] - 1u) % PAGE_ROWS[s_page]);
+	else if (k == KEY_ACT_DOWN)
+		s_sel_row = (uint8_t)((s_sel_row + 1u) % PAGE_ROWS[s_page]);
+	else if (k == KEY_ACT_MENU || d >= 1)
+		open_row(d >= 1 ? (unsigned)d - 1u : s_sel_row);
+}
+
+static void read_msg(unsigned i)
+{
+	if (i < s_set.msgs && !(s_list->v.msgs[i].flags & M_READ)) {
+		s_list->v.msgs[i].flags |= M_READ;
+		changed();
+	}
+}
+
+static uint8_t step(KEY_Code_t k, unsigned at, unsigned n)   /* UP or DOWN in a list of n, round its ends */
+{
+	return (uint8_t)(k == KEY_ACT_UP ? (at ? at - 1u : n - 1u) : at + 1u < n ? at + 1u : 0u);
+}
+
+static void alert_key(KEY_Code_t k)
+{
+	uint8_t was = s_alert;
+
+	if (gAppsUptimeMs - s_al_ms < 500u)      /* meant for the screen before */
+		return;
+	alert_end();
+	if (was == A_MSG) {
+		read_msg(s_al_msg);
+		if (k == KEY_ACT_MENU) {
+			s_msg = s_al_msg;
+			go(V_MSG);
+		}
+	} else if (was == A_BEACON && k == KEY_ACT_MENU && find(s_w->al.call) >= 0) {
+		mark(find(s_w->al.call));
+		go(V_STATION);
+	}
+}
+
+static AppsResult_t list_key(KEY_Code_t k, int d)   /* the keys that both lists have */
+{
+	if (k == KEY_ACT_EXIT) {
+		s_bye_from = s_view;
+		s_bye_ms = gAppsUptimeMs;
+		go(V_BYE);
+	} else if (k == KEY_STAR)
+		go(s_view == V_LIST ? V_MSGS : V_LIST);
+	else if (d == 0) {
+		s_sel_row = s_page = 0;
+		go(V_SETUP);
+	} else if (d == 7) {
+		s_level_from = s_view;
+		go(V_LEVEL);
+	} else if (k == KEY_ACT_AB)
+		go(V_HELP);
+	return APPS_STAY;
+}
+
 static AppsResult_t key(KEY_Code_t k)
 {
 	int d = KEY_Digit(k), i;
+	bool move = k == KEY_ACT_UP || k == KEY_ACT_DOWN;
 
 	if (!s_w)
 		return APPS_EXIT;
@@ -1048,53 +1805,91 @@ static AppsResult_t key(KEY_Code_t k)
 		return APPS_STAY;
 	s_key_ms = gAppsUptimeMs;
 	s_dirty = true;
+	if (s_alert) {
+		alert_key(k);
+		return APPS_STAY;
+	}
 	switch (s_view) {
-	case V_LIST:
+	case V_BYE:
 		if (k == KEY_ACT_EXIT)
 			return APPS_EXIT;
+		go(s_bye_from);
+		break;
+	case V_LIST:
 		i = marked();
-		if (k == KEY_ACT_UP)
-			mark(i ? i - 1 : (int)s_list->n - 1);
-		else if (k == KEY_ACT_DOWN)
-			mark(i + 1 < (int)s_list->n ? i + 1 : 0);
+		if (move && s_list->n)
+			mark(step(k, (unsigned)i, s_list->n));
 		else if (k == KEY_ACT_MENU && s_list->n) {
 			mark(i);
 			go(V_STATION);
-		} else if (d == 0) {
-			s_sel_row = 0;
-			go(V_SETUP);
-		} else if (d == 7) {
-			s_level_from = V_LIST;
-			go(V_LEVEL);
-		} else if (k == KEY_ACT_AB)
-			go(V_HELP);
+		} else if (d == 4 && s_list->n)
+			next_rule(s_list->s[i].p.call);
+		else
+			return list_key(k, d);
+		break;
+	case V_MSGS:
+		if (move && s_set.msgs)
+			s_msg = step(k, s_msg, s_set.msgs);
+		else if (k == KEY_ACT_MENU && s_set.msgs) {
+			read_msg(s_msg);
+			go(V_MSG);
+		} else
+			return list_key(k, d);
+		break;
+	case V_MSG:
+		if (move) {
+			s_msg = step(k, s_msg, s_set.msgs);
+			read_msg(s_msg);
+			s_full = true;
+		} else if (k == KEY_ACT_EXIT)
+			go(V_MSGS);
 		break;
 	case V_STATION:
 		i = marked();
 		if (k == KEY_ACT_EXIT || !s_list->n)
 			go(V_LIST);
-		else if (k == KEY_ACT_UP || k == KEY_ACT_DOWN) {
-			mark(k == KEY_ACT_UP ? (i ? i - 1 : (int)s_list->n - 1) : (i + 1 < (int)s_list->n ? i + 1 : 0));
+		else if (d == 4)
+			next_rule(s_list->s[i].p.call);
+		else if (move) {
+			mark(step(k, (unsigned)i, s_list->n));
 			s_full = true;
 		}
 		break;
 	case V_SETUP:
+		setup_key(k, d);
+		break;
+	case V_CALLS:
 		if (k == KEY_ACT_EXIT)
-			go(V_LIST);
-		else if (k == KEY_ACT_UP)
-			s_sel_row = (uint8_t)((s_sel_row + 3u) % 4u);
-		else if (k == KEY_ACT_DOWN)
-			s_sel_row = (uint8_t)((s_sel_row + 1u) % 4u);
-		else if (k == KEY_ACT_MENU || (d >= 1 && d <= 4)) {
-			s_level_from = V_SETUP;
-			open_row(d > 0 ? (unsigned)d - 1u : s_sel_row);
+			go(V_SETUP);
+		else if (d == 1 && s_set.calls < CALLS)
+			type_text(V_ADD, "");
+		else if (!s_set.calls)
+			break;
+		else if (move)
+			s_call = step(k, s_call, s_set.calls);
+		else if (d == 2)
+			any_ssid();
+		else if (d == 3)
+			drop_call(s_call);
+		else if (k == KEY_ACT_MENU) {
+			CallItem *c = &s_list->v.calls[s_call];
+
+			c->what = c->what == AL_ALWAYS ? AL_NEVER : AL_ALWAYS;
+			changed();
 		}
 		break;
+	case V_CALL:
+	case V_GRID:
+	case V_ADD:
+		text_key(k);
+		break;
+	case V_HOURS:
+	case V_KM:
+		number_key(k, d);
+		break;
 	case V_MODE:
-		if (k == KEY_ACT_UP)
-			s_sel_row = (uint8_t)((s_sel_row + 3u) % 4u);
-		else if (k == KEY_ACT_DOWN)
-			s_sel_row = (uint8_t)((s_sel_row + 1u) % 4u);
+		if (move)
+			s_sel_row = step(k, s_sel_row, MODES);
 		else if (d >= 1 && d <= 4)
 			s_sel_row = (uint8_t)(d - 1);
 		else if (k == KEY_ACT_MENU || k == KEY_ACT_EXIT) {
@@ -1110,10 +1905,9 @@ static AppsResult_t key(KEY_Code_t k)
 		typing_key(k, d);
 		break;
 	case V_LEVEL:
-		if (k == KEY_ACT_EXIT) {
+		if (k == KEY_ACT_EXIT)
 			go(s_level_from);
-			s_sel_row = 3;
-		} else if (d >= 1 && d <= 4)
+		else if (d >= 1 && d <= 4)
 			set_mode((unsigned)d - 1u);
 		else if (k == KEY_STAR) {
 			memset(s_heard, 0, sizeof s_heard);
@@ -1141,13 +1935,13 @@ static void enter(void)
 	if (!s_w)
 		return;
 	memset(s_w, 0, sizeof *s_w);
-	s_list = (List *)(void *)ram;
-	if (s_list->key != LIST_KEY || s_list->n > STATIONS || s_list->sum != list_sum()) {
+	s_list = (Kept *)(void *)ram;
+	if (s_list->key != KEPT_KEY || s_list->n > STATIONS || s_list->sum != list_sum() || s_list->stamp > gAppsUptimeMs) {
 		memset(s_list, 0, sizeof *s_list);
-		s_list->key = LIST_KEY;
-		s_list->sum = list_sum();
+		s_list->key = KEPT_KEY;
+		load();
+		seal();
 	}
-	load();
 	s_full = true;
 	s_key_ms = s_draw_ms = gAppsUptimeMs;
 	RADIO_ProbeBegin();
@@ -1160,7 +1954,9 @@ static void leave(void)
 	if (!s_w)
 		return;
 	listen_stop();
+	TEXT_End();
 	save(true);
+	seal();                                  /* what the flash did not take goes on from here the next time */
 	BK4819_WriteRegister(0x2Bu, s_keep2b);
 	RADIO_ProbeEnd();
 	free(s_w);
@@ -1180,14 +1976,17 @@ static AppsResult_t tick(bool full)
 	receive();
 	if (s_on)
 		filters();
+	show_alerts();
 	save(false);
 	draw(full);
-	return APPS_STAY;
+	return s_view == V_BYE && gAppsUptimeMs - s_bye_ms >= BYE_MS ? APPS_EXIT : APPS_STAY;
 }
 
 USER_APP_RX("APRS NG", enter, key, tick, leave,
 	"UP/DN  PICK\n"
 	"MENU  OPEN\n"
+	"*  MESSAGES\n"
+	"4  ALERT RULE\n"
 	"0  SETUP\n"
 	"7  LEVEL\n"
 	"A/B  HELP\n"

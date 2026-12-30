@@ -1,19 +1,21 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.4",
+  "version": "0.5",
   "author": "@PP5PK",
   "category": "Digital",
-  "description": "APRS decoded from the receiver's audio inside the radio, with no wire to solder: a list of the stations heard, with distance, direction, speed and text. This version only receives. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "Correction: it can be installed on system 1.0.29a too. 0.3: always the audio inside the radio, where 0.1 and 0.2 heard nothing",
+  "description": "APRS decoded from the receiver's audio inside the radio, with no wire to solder: a list of the stations heard, with distance, direction, speed and text, a list of the messages for you, and alerts for both. This version only receives. Turn BLUETOOTH off in the radio's menu for the best reception.",
+  "news": "New: a list of the messages for you, alerts for messages and beacons with rules and a list of callsigns, your callsign, and the position as a grid locator",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
     "ng_hdlc.c",
     "ng_packet.c",
+    "ng_alert.c",
     "afsk_rx.h",
     "ng_hdlc.h",
-    "ng_packet.h"
+    "ng_packet.h",
+    "ng_alert.h"
   ],
   "picture": "aprs_ng.png",
   "needs": "SYS_FEATURE_RX_AUDIO"

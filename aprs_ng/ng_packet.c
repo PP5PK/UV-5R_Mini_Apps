@@ -8,11 +8,11 @@ static int digit(unsigned c) { return c >= '0' && c <= '9'; }
 /* The letter under the accent, of U+00C0 to U+00FF */
 static const char PLAIN[65] = "AAAAAAACEEEEIIIIDNOOOOOXOUUUUYTSAAAAAAACEEEEIIIIDNOOOOO/OUUUUYTY";
 
-static void set_text(Packet *p, const uint8_t *t, unsigned n)
+static void clean(char *to, unsigned room, const uint8_t *t, unsigned n)
 {
 	unsigned o = 0, i;
 
-	for (i = 0; i < n && o < PK_TEXT; i++) {
+	for (i = 0; i < n && o < room; i++) {
 		unsigned c = t[i];
 
 		if (c == 0xC3u && i + 1u < n && t[i + 1u] >= 0x80u && t[i + 1u] < 0xC0u)
@@ -28,13 +28,37 @@ static void set_text(Packet *p, const uint8_t *t, unsigned n)
 			c -= 32u;
 		if (c < ' ' || c == 0x7Fu)
 			c = ' ';
-		if (c == ' ' && (!o || p->text[o - 1u] == ' '))
+		if (c == ' ' && (!o || to[o - 1u] == ' '))
 			continue;
-		p->text[o++] = (char)c;
+		to[o++] = (char)c;
 	}
-	while (o && p->text[o - 1u] == ' ')
+	while (o && to[o - 1u] == ' ')
 		o--;
-	p->text[o] = 0;
+	to[o] = 0;
+}
+
+static void set_text(Packet *p, const uint8_t *t, unsigned n) { clean(p->text, PK_TEXT, t, n); }
+
+static int alnum(unsigned c) { return (c | 32u) - 'a' < 26u || c - '0' < 10u; }
+
+/* the text{12, or ack12, or with the newer numbers the text{12}34 */
+static void message(PkMessage *m, const uint8_t *t, unsigned n)
+{
+	unsigned at = 0, k = 0;
+
+	while (n && (t[n - 1u] == '\r' || t[n - 1u] == '\n' || t[n - 1u] == ' '))
+		n--;
+	while (at < n && t[at] != '{')
+		at++;
+	clean(m->text, sizeof m->text - 1u, t, at);
+	for (unsigned i = at + 1u; i < n && k < sizeof m->no - 1u && alnum(t[i]); i++)
+		m->no[k++] = (char)t[i];
+	m->no[k] = 0;
+	if (at == n && n >= 4u && n <= 11u && ((t[0] == 'a' && t[1] == 'c' && t[2] == 'k') || (t[0] == 'r' && t[1] == 'e' && t[2] == 'j'))) {
+		for (k = 3; k < n && (alnum(t[k]) || t[k] == '}'); k++)
+			;
+		m->reply = k == n;
+	}
 }
 
 /* ------------------------------------------------------------------------------------------------ positions */
@@ -251,7 +275,7 @@ static unsigned copy_name(char *to, const uint8_t *t, unsigned n)
 	return o;
 }
 
-static void information(Packet *p, const char *dst, const uint8_t *t, unsigned n)
+static void information(Packet *p, PkMessage *m, const char *dst, const uint8_t *t, unsigned n)
 {
 	static const char TO[] = "MESSAGE TO ";
 	uint8_t b[PK_TEXT + 20u];
@@ -314,6 +338,7 @@ static void information(Packet *p, const char *dst, const uint8_t *t, unsigned n
 		for (k = 0; p->to[k]; k++)
 			b[i++] = (uint8_t)p->to[k];
 		set_text(p, b, i);
+		message(m, t + 11, n - 11u);
 		return;
 	case '>':
 		p->kind = PK_STATUS;
@@ -327,7 +352,7 @@ static void information(Packet *p, const char *dst, const uint8_t *t, unsigned n
 }
 
 /* }PP5ABC-9>APRS,TCPIP,PP5PK-10*:the packet itself. What is inside is about another station than the one we heard. */
-static int third_party(Packet *p, const uint8_t *t, unsigned n)
+static int third_party(Packet *p, PkMessage *m, const uint8_t *t, unsigned n)
 {
 	char dst[PK_CALL], outer[PK_CALL];
 	unsigned at, k;
@@ -352,7 +377,7 @@ static int third_party(Packet *p, const uint8_t *t, unsigned n)
 	for (k = 0; k < PK_CALL; k++)
 		p->via[k] = outer[k];
 	p->inet = 1;
-	information(p, dst, t + at + 1u, n - at - 1u);
+	information(p, m, dst, t + at + 1u, n - at - 1u);
 	return 1;
 }
 
@@ -371,13 +396,15 @@ static void address(char *to, const uint8_t *f)
 	to[o] = 0;
 }
 
-int pk_parse(const uint8_t *f, unsigned n, Packet *p)
+int pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m)
 {
 	char dst[PK_CALL];
 	unsigned at = 14;
 
 	for (unsigned i = 0; i < sizeof *p; i++)
 		((uint8_t *)p)[i] = 0;
+	for (unsigned i = 0; i < sizeof *m; i++)
+		((uint8_t *)m)[i] = 0;
 	if (n < 16u)
 		return 0;
 	for (unsigned i = 0; i < PK_CALL; i++)
@@ -406,8 +433,8 @@ int pk_parse(const uint8_t *f, unsigned n, Packet *p)
 	if (at > n || !p->call[0])
 		return 0;
 	if (at < n && f[at] == '}')
-		return third_party(p, f + at, n - at);
-	information(p, dst, f + at, n - at);
+		return third_party(p, m, f + at, n - at);
+	information(p, m, dst, f + at, n - at);
 	return 1;
 }
 
@@ -483,4 +510,50 @@ uint32_t pk_distance(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2, uns
 			*way = north ? (east ? 1u : 7u) : (east ? 3u : 5u);
 	}
 	return (uint32_t)((uint64_t)root((uint64_t)ax * ax + (uint64_t)ay * ay) * 1852u / 100u);
+}
+
+/* ------------------------------------------------------------------------------------------------ grid locator */
+/* Two letters of 20 by 10 degrees, two digits of 2 by 1, two letters of 5 by 2.5 minutes, two digits of 30 by 15 seconds.
+ * In 1/200 minutes, so that the middle of the smallest is a whole number. */
+int pk_from_grid(const char *g, int32_t *lat, int32_t *lon)
+{
+	static const uint8_t MANY[4] = { 18, 10, 24, 10 };
+	static const int32_t SIZE[4] = { 120000, 12000, 500, 50 };       /* of latitude; longitude is twice that */
+	int32_t y = 0, x = 0;
+	unsigned n = 0, i;
+
+	while (g[n])
+		n++;
+	if (n != 6u && n != 8u)
+		return 0;
+	for (i = 0; i < n; i++) {
+		unsigned pair = i / 2u, v = pair & 1u ? (unsigned)(g[i] - '0') : (unsigned)(g[i] - 'A');
+
+		if (v >= MANY[pair])
+			return 0;
+		if (i & 1u)
+			y += (int32_t)v * SIZE[pair];
+		else
+			x += (int32_t)v * SIZE[pair] * 2;
+	}
+	y += SIZE[n / 2u - 1u] / 2;
+	x += SIZE[n / 2u - 1u];
+	*lat = (y - 1080000) / 2;
+	*lon = (x - 2160000) / 2;
+	return 1;
+}
+
+void pk_to_grid(char out[7], int32_t lat, int32_t lon)
+{
+	uint32_t y = (uint32_t)(lat + 540000) * 2u, x = (uint32_t)(lon + 1080000) * 2u;
+
+	y = y > 2159999u ? 2159999u : y;
+	x = x > 4319999u ? 4319999u : x;
+	out[0] = (char)('A' + x / 240000u);
+	out[1] = (char)('A' + y / 120000u);
+	out[2] = (char)('0' + x / 24000u % 10u);
+	out[3] = (char)('0' + y / 12000u % 10u);
+	out[4] = (char)('A' + x % 24000u / 1000u);
+	out[5] = (char)('A' + y % 12000u / 500u);
+	out[6] = 0;
 }
