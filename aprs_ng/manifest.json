@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.8",
+  "version": "0.9",
   "author": "@PP5PK",
   "category": "Digital",
-  "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as a mode in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: all APRS symbols with overlay, quick replies from both lists, KEEP RECEIVING when you close, and a Bluetooth notice. Corrections: writing your own reply, and the notice of another frequency on the main screen",
+  "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
+  "news": "The mode in MODULATION is now named APRS. Correction: on the main screen the notices come one after the other, 3 seconds each, and no longer under the radio's SAVED",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",

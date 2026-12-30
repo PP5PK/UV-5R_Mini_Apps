@@ -23,12 +23,13 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "0.8"
+#define APP_VERSION "0.9"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
 #define APP_WARN    "Transmits by itself, open or as a mode: ACKs for the messages to you and, if you turn it on, beacons."
-#define APP_MODE    1                    /* MODULATION on the main screen: APRS NG */
+#define APP_MODES   "APRS"               /* its name in MODULATION and on the main screen; menu_row looks for MODE_TEXT */
+#define MODE_TEXT   "APRS"
 #define APP_BT      1                    /* so that the system leaves Bluetooth alone while the app is open: see bt_quiet() */
 
 extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
@@ -136,6 +137,11 @@ typedef struct {
 	struct { char call[PK_CALL], no[6]; uint32_t ms; } acked[4];
 	Packet   al;                         /* the beacon of the alert */
 	char     note[22];                   /* a line for some seconds over the last one of a list */
+	struct {
+		char     t[22];
+		uint16_t color;
+		uint8_t  s;                  /* SAY_NOTICE or SAY_NEWS */
+	} say[6];                            /* as a mode: what the main screen's last line shows, one after the other */
 } Work;
 
 enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
@@ -170,13 +176,19 @@ static bool     s_mode;                  /* no screen of its own: a mode of the 
 static uint8_t  s_sym;                   /* the symbol marked in the list, and the overlay for it, 0: none */
 static char     s_overlay;
 static int      s_mod_id, s_mod_ng;      /* MODULATION in the radio's menu, -1 not found, and our place among its choices */
+static bool     s_mod_two;               /* an older APRS app offers a mode of the same name */
 static bool     s_mod_on, s_keep;        /* the selected side has our mode; it shall have it after closing */
 static bool     s_leave_set;             /* set MODULATION so in leave() */
 static bool     s_bt_off;                /* BLUETOOTH was turned off here: end its link in leave() */
 static uint32_t s_mode_freq, s_start_ms, s_change_ms, s_regs_ms;
 static uint8_t  s_silent;
 static bool     s_told;
-static uint32_t s_notice_ms;             /* mode_notice comes once more after this; 0: it has */
+static uint32_t s_notice_ms;             /* the notices come once more some time after this; 0: they have, or need not */
+static uint8_t  s_says;                  /* how many wait in say[], with the one that is on */
+static bool     s_saying;                /* say[0] is on, since s_say_ms */
+static uint32_t s_say_ms, s_quiet_ms;    /* nothing is said in the first SAY_WAIT ms after s_quiet_ms */
+enum { SAY_NOTICE = 3, SAY_NEWS = 8 };   /* seconds; news is a station or a message, and is cut to 3 when others wait */
+#define SAY_WAIT 1500u                   /* a change on the radio is followed by its own SAVED, for a second */
 static uint8_t  s_write_from, s_reply;   /* the view where the writing began; the quick reply marked */
 static uint8_t  s_acks, s_acked_at;
 static bool     s_bcn_now;               /* key 1 */
@@ -975,12 +987,65 @@ static char *put_degrees(char *o, int32_t v, bool lon)
 
 static void ink(int r, uint16_t c) { s_w->color[r + 1] = c; }
 
+/* ---- the last line of the main screen: the system has one place for it, and the last to speak takes it */
+static void say_drop(unsigned at)
+{
+	s_says--;
+	for (unsigned i = at; i < s_says; i++)
+		s_w->say[i] = s_w->say[i + 1u];
+	if (!at)
+		s_saying = false;
+}
+
+/* Notices go before news, which may stay longer. */
+static void say(const char *t, uint16_t color, uint8_t secs)
+{
+	unsigned room = sizeof s_w->say / sizeof s_w->say[0], at, n = 0;
+
+	for (unsigned i = 0; i < s_says; i++)
+		if (same(s_w->say[i].t, t))
+			return;
+	if (s_says == room) {                    /* the oldest news makes room, but not what is on */
+		for (at = s_saying; at < room && s_w->say[at].s != SAY_NEWS; at++)
+			;
+		if (at == room)
+			return;
+		say_drop(at);
+	}
+	for (at = s_says; secs == SAY_NOTICE && at > (unsigned)s_saying && s_w->say[at - 1u].s == SAY_NEWS; at--)
+		s_w->say[at] = s_w->say[at - 1u];
+	while (n < sizeof s_w->say[0].t - 1u && t[n]) {
+		s_w->say[at].t[n] = t[n];
+		n++;
+	}
+	s_w->say[at].t[n] = 0;
+	s_w->say[at].color = color;
+	s_w->say[at].s = secs;
+	s_says++;
+}
+
+static void say_tick(void)
+{
+	uint32_t now = gAppsUptimeMs;
+
+	if (s_saying && now - s_say_ms >= (s_says > 1u ? (unsigned)SAY_NOTICE : s_w->say[0].s) * 1000u) {
+		if (s_says == 1u && s_w->say[0].s == SAY_NOTICE)
+			APP_ModeSay("", COLOR_DIM);  /* the system would leave it for 8 s */
+		say_drop(0);
+	}
+	if (!s_saying && s_says && now - s_quiet_ms >= SAY_WAIT) {
+		APP_ModeSay(s_w->say[0].t, s_w->say[0].color);
+		s_saying = true;
+		s_say_ms = now;
+	}
+}
+
 static void note(const char *t)              /* the first 20 characters */
 {
 	unsigned n = 0;
 
 	if (s_mode) {
-		APP_ModeSay(t, COLOR_INFO);
+		say(t, COLOR_INFO, SAY_NEWS);
 		return;
 	}
 	while (n < 20u && t[n])
@@ -1710,12 +1775,15 @@ static void draw_bye(void)
 	if (s_mod_id >= 0) {
 		put(L(2), s_keep ? ">2 KEEP RECEIVING" : " 2 KEEP RECEIVING");
 		ink(2, s_keep ? COLOR_RX : COLOR_TEXT);
+	} else if (s_mod_two) {
+		put(L(2), "2 NO: TWO APRS APPS");    /* remove the older one from the radio */
+		ink(2, COLOR_WARN);
 	}
 	if (s_keep) {
 		o = put(L(4), "SIDE ");
 		*o++ = APP_Side();
 		put_freq(put(o, ": "), s_set.freq);
-		put(L(5), "MODULATION: APRS NG");
+		put(L(5), "MODULATION: " MODE_TEXT);
 		put(L(6), "THE SPEAKER IS OFF");
 		if (gMonBt) {
 			put(L(7), "TURN BLUETOOTH OFF");
@@ -2427,19 +2495,23 @@ static int menu_row(const char *name, int *ng)
 			}
 			if (r.a < 5 || !same(m->option(id, 1, t), "FM") || !same(m->option(id, 3, t), "USB"))
 				continue;
+			*ng = 0;
 			for (int k = 4; k < r.a; k++)
-				if (same(m->option(id, k, t), "APRS NG")) {
+				if (same(m->option(id, k, t), MODE_TEXT)) {
+					s_mod_two = *ng != 0;
 					*ng = k;
-					s_mod_on = r.b == k;
-					return id;
 				}
+			if (!*ng || s_mod_two)       /* another app's mode has the same name: which is ours cannot be told */
+				return -1;
+			s_mod_on = r.b == *ng;
+			return id;
 		}
 	return -1;
 }
 
 static void mode_look(void)
 {
-	s_mod_on = false;
+	s_mod_on = s_mod_two = false;
 	s_mod_id = menu_row(0, &s_mod_ng);
 }
 
@@ -2733,7 +2805,7 @@ static void mode_end(void)
 static void mode_deaf(void)                  /* it tries again every 5 s, but says so only once */
 {
 	if (!s_told)
-		note(gMonBt ? "TURN BLUETOOTH OFF" : "APRS: NO AUDIO");
+		say(gMonBt ? "TURN BLUETOOTH OFF" : "APRS: NO AUDIO", COLOR_WARN, SAY_NOTICE);
 	s_told = true;
 }
 
@@ -2758,15 +2830,26 @@ static void mode_hears(void)
 		mode_deaf();
 }
 
-static void mode_notice(void)
+static bool dual_watch(void)                 /* English menus only: with others the system's own notice is all there is */
+{
+	const MenuFeature_t *m = menu();
+	int id = menu_row("WATCH MODE", 0);
+	SetRow_t r;
+
+	return id >= 0 && m->get(id, &r) && r.b == 2;   /* SINGLE VFO, SINGLE WATCH, DUAL WATCH */
+}
+
+static void mode_notice(bool dw)
 {
 	char t[22];
 
+	if (dw && dual_watch())
+		say("DW PAUSED: " MODE_TEXT, COLOR_WARN, SAY_NOTICE);   /* the system says it too, and SAVED goes over it */
 	if (gMonBt)
-		note("TURN BLUETOOTH OFF");
-	else if (s_mode_freq != s_set.freq) {
+		say("TURN BLUETOOTH OFF", COLOR_WARN, SAY_NOTICE);
+	if (s_mode_freq != s_set.freq) {
 		put_freq(put(t, "RX ONLY, NOT "), s_set.freq);
-		note(t);
+		say(t, COLOR_WARN, SAY_NOTICE);
 	}
 }
 
@@ -2779,17 +2862,19 @@ static void mode_tick(bool run)
 	if (!s_w)
 		return;
 	receive();
-	if (s_notice_ms && now - s_notice_ms >= 5000u) {   /* the system's SAVED went over the first, right after a change */
+	/* An app cannot see whether the menu still covers the main screen after MODULATION was changed there. */
+	if (s_notice_ms && !s_says && now - s_notice_ms >= 15000u) {
 		s_notice_ms = 0;
-		mode_notice();
+		mode_notice(true);
 	}
+	say_tick();
 	mode_hears();
 	mode_regs();
 	filters();
 	sending();
 	/* The system gives an app its place in the flash only while it opens. So for a new message the mode ends here, by giving the
 	 * scratch RAM back, and the system starts it again at once: enter() then saves. */
-	if (s_save && !s_active && !s_acks && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
+	if (s_save && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
 		s_save_ms = now;
 		(void)SCRATCH_Get(&len);             /* mode_end has run when this returns: nothing of ours is left to touch */
 	}
@@ -2798,7 +2883,7 @@ static void mode_tick(bool run)
 static void mode_start(void)
 {
 	/* started again where it was, as after saving: nothing to say. Another frequency starts it again too, and that is news. */
-	bool again = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 5000u && s_list->mode_freq == gAppMode;
+	bool on = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 5000u, again = on && s_list->mode_freq == gAppMode;
 
 	s_mode_freq = gAppMode;
 	s_start_ms = gAppsUptimeMs;
@@ -2807,12 +2892,15 @@ static void mode_start(void)
 		save(true);
 	s_save_ms = gAppsUptimeMs - (again ? 0 : 30000u);
 	listen_start();
+	if (!again) {
+		s_quiet_ms = gAppsUptimeMs;
+		mode_notice(!on);
+		if (!on)
+			s_notice_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	} else
+		s_quiet_ms = gAppsUptimeMs - SAY_WAIT;
 	if (!s_on)
 		mode_deaf();
-	else if (!again) {
-		mode_notice();
-		s_notice_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
-	}
 }
 
 static void enter(void)

@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.8 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 0.9 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -70,15 +70,21 @@ not a whole callsign, such as `PY5`, gets its `*` by itself. An exact callsign w
 
 ## On the main screen
 
-Choose KEEP RECEIVING as you close the app, or APRS NG in MODULATION in the radio's menu. With it on, that side receives APRS without the app being open:
+Choose KEEP RECEIVING as you close the app, or APRS in MODULATION in the radio's menu. With it on, that side receives APRS without the app being open:
 
 - the bottom line says for 8 seconds which station was heard, by the alert rules of the setup, or `MSG FROM PY5ABC-9`
 - a message also turns the screen on, blinks the green LED and leaves an envelope in the top bar. Open the app to read it
 - ACKs, repeats and beacons go on, but only if the side is on the frequency of the setup; else it says `RX ONLY, NOT 145.570`
 
+Messages on that line come one after the other: first the notices, 3 seconds each from 1.5 seconds after a change, then the stations. The
+notices come once more some 15 seconds after the mode is turned on, as the radio's menu may have covered the first ones.
+
 The loudspeaker is off while the mode is on, for voices and key beeps too, and dual watch waits. The mode pauses while an app is open, the
 radio scans or you transmit, and starts again by itself. For a new message it restarts once, a few seconds later, to save it.
 Set MODULATION back to FM to end it.
+
+The system's own APRS app and older ones of this repository offer a mode named APRS too. Have only one of them in the radio: with two, the
+menu shows the name twice, and KEEP RECEIVING is not offered, as the app cannot tell which one is its own.
 
 ## Sending
 
@@ -101,8 +107,8 @@ sends, about a second, it neither receives nor reads the keys. The screen says w
 
 EXIT in a list asks what comes after closing:
 
-- 1 STOP RECEIVING: nothing is received or sent until you open the app, and MODULATION goes back to FM if it was APRS NG
-- 2 KEEP RECEIVING: the selected side goes to the frequency of the setup, with APRS NG as its MODULATION (see On the main screen). A side
+- 1 STOP RECEIVING: nothing is received or sent until you open the app, and MODULATION goes back to FM if it was APRS
+- 2 KEEP RECEIVING: the selected side goes to the frequency of the setup, with APRS as its MODULATION (see On the main screen). A side
   on a memory channel goes to its VFO first, so that the channel stays as it is
 
 What is marked, at first how it is now, happens with EXIT, MENU or after 10 seconds. 0 goes back to the app.
