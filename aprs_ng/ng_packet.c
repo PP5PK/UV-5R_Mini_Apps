@@ -451,27 +451,6 @@ int pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m)
 	return 1;
 }
 
-/* ------------------------------------------------------------------------------------------------ symbols */
-static const struct { char code; const char *name; } SYMBOLS[] = {
-	{ '>', "CAR" }, { '-', "HOUSE" }, { '[', "PERSON" }, { 'b', "BICYCLE" }, { '<', "MOTORCYCLE" }, { 'k', "TRUCK" },
-	{ 'u', "BIG TRUCK" }, { 'v', "VAN" }, { 'j', "JEEP" }, { '_', "WEATHER STATION" }, { '#', "DIGIPEATER" }, { '&', "GATEWAY" },
-	{ 'r', "REPEATER" }, { 'Y', "SAILBOAT" }, { 's', "BOAT" }, { '\'', "SMALL AIRCRAFT" }, { '^', "AIRCRAFT" },
-	{ 'X', "HELICOPTER" }, { 'O', "BALLOON" }, { ';', "CAMPING" }, { 'R', "MOTORHOME" }, { 'U', "BUS" }, { 'a', "AMBULANCE" },
-	{ 'f', "FIRE TRUCK" }, { 'y', "HOUSE, YAGI" }, { 'K', "SCHOOL" }, { 'h', "HOSPITAL" }, { '$', "PHONE" }, { 'I', "TCP/IP" },
-	{ 'l', "LAPTOP" }, { 'P', "POLICE" }, { '=', "TRAIN" }, { '*', "SNOWMOBILE" }, { '`', "DISH ANTENNA" }, { 'n', "NODE" },
-};
-
-const char *pk_symbol(char table, char code)
-{
-	if (table == '\\')                                   /* the other table: only those that mean the same there */
-		return code == '>' ? "CAR" : code == '-' ? "HOUSE" : code == '_' ? "WEATHER STATION" : code == '#' ? "DIGIPEATER" :
-		       code == '&' ? "GATEWAY" : code == 'k' ? "TRUCK" : code == 's' ? "BOAT" : code == '^' ? "AIRCRAFT" : 0;
-	for (unsigned i = 0; i < sizeof SYMBOLS / sizeof SYMBOLS[0]; i++)
-		if (SYMBOLS[i].code == code)
-			return SYMBOLS[i].name;
-	return 0;
-}
-
 /* ------------------------------------------------------------------------------------------------ distance */
 /* 32768 * cos of every 5 degrees */
 static const uint16_t COS5[19] = { 32768, 32643, 32270, 31651, 30792, 29698, 28378, 26842, 25102, 23170, 21063, 18795, 16384,

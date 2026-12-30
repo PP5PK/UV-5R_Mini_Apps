@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.7",
+  "version": "0.8",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as a mode in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: a mode for the main screen. Choose APRS NG in MODULATION and it receives, alerts and answers without the app open",
+  "news": "New: all APRS symbols with overlay, quick replies from both lists, KEEP RECEIVING when you close, and a Bluetooth notice. Corrections: writing your own reply, and the notice of another frequency on the main screen",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
@@ -13,11 +13,13 @@
     "ng_packet.c",
     "ng_alert.c",
     "ng_send.c",
+    "ng_symbol.c",
     "afsk_rx.h",
     "ng_hdlc.h",
     "ng_packet.h",
     "ng_alert.h",
-    "ng_send.h"
+    "ng_send.h",
+    "ng_symbol.h"
   ],
   "picture": "aprs_ng.png",
   "needs": "SYS_FEATURE_RX_AUDIO"

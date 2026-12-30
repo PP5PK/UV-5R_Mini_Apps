@@ -32,8 +32,6 @@ typedef struct {                         /* what a message says, with PK_MESSAGE
 
 /* f: a frame without its FCS. 0: not an APRS packet. */
 int  pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m);
-/* The symbol in words, or 0. */
-const char *pk_symbol(char table, char code);
 
 /* m between two positions, and which way b is from a: 0 north, 1 northeast ... 7 northwest */
 uint32_t pk_distance(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2, unsigned *way);

@@ -19,9 +19,11 @@
 #include "ng_hdlc.h"
 #include "ng_packet.h"
 #include "ng_send.h"
+#include "ng_symbol.h"
+#include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "0.7"
+#define APP_VERSION "0.8"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -38,7 +40,7 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define SAVE_KEY  0x474E3033u            /* "30NG": the layout of Saved */
 #define SAVE_05   0x474E3032u            /* 0.5: Saved without its last part */
 #define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3034u
+#define KEPT_KEY  0x4B4E3035u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -61,9 +63,7 @@ typedef struct {
 	uint8_t  calls, msgs;                /* how many there are of each */
 	char     call[PK_CALL];              /* "" not set */
 } Settings;
-#define SYMBOLS 6u                       /* of the main table */
-static const char SYMBOL_CODE[SYMBOLS + 1u] = "[>-b;s";
-static const char SYMBOL_NAME[SYMBOLS][8] = { "WALKING", "CAR", "HOUSE", "BIKE", "CAMPING", "BOAT" };
+static const char SYMBOL_07[7] = "[>-b;s";       /* 0.6 and 0.7 had these six and saved which */
 #define EVERY 5u
 static const uint8_t EVERY_MIN[EVERY] = { 0, 10, 15, 30, 60 };   /* BEACON; 0: only by key 1 */
 static const uint8_t BCN_S[3] = { 3, 5, 10 }, MSG_S[3] = { 10, 30, 0 };   /* 0: until a key */
@@ -91,7 +91,7 @@ typedef struct {                         /* what the flash keeps */
 	struct {
 		uint16_t no;                 /* of the last message sent */
 		uint16_t delay;              /* TX DELAY, ms */
-		uint8_t  symbol, path, every, retry, low, spare;
+		uint8_t  symbol, path, every, retry, low, table;   /* symbol: its code. table: / or \, or an overlay */
 		char     text[BEACON_LEN + 1u];
 		char     reply[REPLIES][REPLY_LEN + 1u];
 	} tx;
@@ -112,7 +112,7 @@ typedef struct {
 	uint32_t key, stamp;                 /* stamp: gAppsUptimeMs then; later than now means that the radio started again */
 	uint16_t sum, n;
 	uint32_t unsaved;
-	uint32_t mode_ms;                    /* when it last stopped as a mode of the main screen; 0: never */
+	uint32_t mode_ms, mode_freq;         /* when it last stopped as a mode of the main screen, 0: never; and where it was */
 	uint32_t bcn_ms, bcn_sent;           /* when the last beacon went, if one did */
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
@@ -138,9 +138,9 @@ typedef struct {
 	char     note[22];                   /* a line for some seconds over the last one of a list */
 } Work;
 
-enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_CALL, V_GRID, V_ADD, V_TO,
-	V_TEXT, V_BTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_BYE };
-#define BYE_MS 3000u                     /* how long it says that it closes */
+enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
+	V_TEXT, V_BTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_BT, V_BYE };
+#define BYE_MS 10000u                    /* then what is marked happens */
 enum { NO_ALERT, A_BEACON, A_OWN, A_MSG };
 
 static Work *s_w;
@@ -167,10 +167,16 @@ static uint32_t s_bye_ms;
 static uint8_t  s_page, s_msg, s_msg_top, s_call, s_call_top;
 static bool     s_note;
 static bool     s_mode;                  /* no screen of its own: a mode of the main screen */
-static bool     s_resumes;               /* it was one until the app opened, so it goes on after closing */
+static uint8_t  s_sym;                   /* the symbol marked in the list, and the overlay for it, 0: none */
+static char     s_overlay;
+static int      s_mod_id, s_mod_ng;      /* MODULATION in the radio's menu, -1 not found, and our place among its choices */
+static bool     s_mod_on, s_keep;        /* the selected side has our mode; it shall have it after closing */
+static bool     s_leave_set;             /* set MODULATION so in leave() */
+static bool     s_bt_off;                /* BLUETOOTH was turned off here: end its link in leave() */
 static uint32_t s_mode_freq, s_start_ms, s_change_ms, s_regs_ms;
 static uint8_t  s_silent;
 static bool     s_told;
+static uint32_t s_notice_ms;             /* mode_notice comes once more after this; 0: it has */
 static uint8_t  s_write_from, s_reply;   /* the view where the writing began; the quick reply marked */
 static uint8_t  s_acks, s_acked_at;
 static bool     s_bcn_now;               /* key 1 */
@@ -799,6 +805,8 @@ static void tx_first(Saved *v)               /* as it is before anybody chose so
 {
 	memset(&v->tx, 0, sizeof v->tx);
 	v->tx.delay = 300;
+	v->tx.table = '/';
+	v->tx.symbol = '[';
 	v->tx.path = SN_WIDE12;
 	v->tx.retry = 3;
 	memcpy(v->tx.reply, REPLY_FIRST, sizeof REPLY_FIRST);
@@ -837,7 +845,10 @@ static void load(void)
 	v->set.bcn_time %= 3u;
 	v->set.msg_time %= 3u;
 	v->set.call[PK_CALL - 1u] = 0;
-	v->tx.symbol %= SYMBOLS;
+	if (!v->tx.table) {
+		v->tx.symbol = (uint8_t)SYMBOL_07[v->tx.symbol % 6u];
+		v->tx.table = '/';
+	}
 	v->tx.path %= SN_PATHS;
 	v->tx.every %= EVERY;
 	v->tx.retry = v->tx.retry > 5u ? 3u : v->tx.retry;
@@ -1025,6 +1036,9 @@ static const char *title(void)               /* 14 characters with what stands a
 	case V_CALL:    return "MY CALLSIGN";
 	case V_GRID:    return "LOCATOR";
 	case V_ADD:     return "ADD CALL";
+	case V_OVER:    return "OVERLAY";
+	case V_SYMBOL:  return "SYMBOL";
+	case V_BT:      return "BLUETOOTH";
 	case V_TO:      return "MESSAGE TO";
 	case V_TEXT:    return s_w->to;
 	case V_BTEXT:   return "BEACON TEXT";
@@ -1229,15 +1243,21 @@ static void draw_msg(void)
 /* what a packet says, from row r to row 8 */
 static void draw_packet(const Packet *p, unsigned r, bool all)
 {
-	const char *name;
+	int sym;
 	char *o;
 
 	if (p->kind == PK_OBJECT)
 		put(L(r), "OBJECT");
 	else if (!p->has_pos)
 		put(L(r), "NO POSITION");
-	else if ((name = pk_symbol(p->table, p->code)))
-		put(L(r), name);
+	else if ((sym = sy_find(p->table, p->code)) >= 0) {
+		o = put(L(r), SYMBOLS[sym].name);
+		if (p->table != '/' && p->table != '\\') {
+			o = put(o, " (");
+			*o++ = p->table;
+			put(o, ")");
+		}
+	}
 	else {
 		o = put(L(r), "SYMBOL ");
 		*o++ = p->table;
@@ -1350,7 +1370,19 @@ static void draw_setup(void)
 			pk_to_grid(b, s_set.lat, s_set.lon);
 		}
 		setup_row(3, 2, "LOCATOR", b);
-		setup_row(4, 3, "SYMBOL", SYMBOL_NAME[s_tx.symbol]);
+		{
+			int sym = sy_find((char)s_tx.table, (char)s_tx.symbol);
+
+			memcpy(b, sym >= 0 ? SYMBOLS[sym].name : "?", 11);
+			b[11] = 0;
+			if (s_tx.table != '/' && s_tx.table != '\\') {   /* the overlay before the name */
+				for (unsigned i = 10; i >= 2u; i--)
+					b[i] = b[i - 2u];
+				b[0] = (char)s_tx.table;
+				b[1] = ' ';
+			}
+			setup_row(4, 3, "SYMBOL", b);
+		}
 		memcpy(b, s_tx.text, 12);
 		b[12] = 0;
 		setup_row(5, 4, "TEXT", b[0] ? b : "NONE");
@@ -1432,8 +1464,8 @@ static void draw_calls(void)
 
 static void draw_text(void)
 {
-	static const char *const HINT[] = { "WITH SSID: PP5ABC-7", "6 OR 8, AS GG53CV", "PP5ABC-7, OR PP5", "CALLSIGN AND SSID" };
-	static const char *const WRONG[] = { "NOT A CALLSIGN", "NOT A LOCATOR", "2 LETTERS OR MORE", "2 LETTERS OR MORE" };
+	static const char *const HINT[] = { "WITH SSID: PP5ABC-7", "6 OR 8, AS GG53CV", "PP5ABC-7, OR PP5", "ONE, OR EMPTY: NONE", "CALLSIGN AND SSID" };
+	static const char *const WRONG[] = { "NOT A CALLSIGN", "NOT A LOCATOR", "2 LETTERS OR MORE", "ONLY 0-9 OR A-Z", "2 LETTERS OR MORE" };
 	const TextEntry_t *t = &s_w->te;
 	unsigned i = 0;
 
@@ -1470,15 +1502,13 @@ static void draw_replies(void)
 {
 	bool edit = s_view == V_REPLIES;
 
-	for (unsigned r = 0; r < REPLIES; r++) {
-		char *o = put(L(r), edit && r == s_reply ? ">" : " ");
+	for (unsigned r = 0; r < REPLIES + !edit; r++) {     /* the row after them: a text of one's own */
+		char *o = put(L(r), r == s_reply ? ">" : " ");
 
-		put(put(put_n(o, r + 1u), " "), s_tx.reply[r]);
-		ink((int)r, edit && r == s_reply ? COLOR_RX : COLOR_TEXT);
+		put(put(put_n(o, r + 1u), " "), r < REPLIES ? s_tx.reply[r] : "WRITE A MESSAGE");
+		ink((int)r, r == s_reply ? COLOR_RX : COLOR_TEXT);
 	}
-	if (!edit)
-		put(L(7), "1-6 SEND IT");
-	put(L(9), edit ? "MENU CHANGE     EXIT" : "MENU WRITE EXIT BACK");
+	put(L(9), edit ? "MENU CHANGE     EXIT" : "MENU PICK  EXIT BACK");
 	ink(9, COLOR_DIM);
 }
 
@@ -1616,22 +1646,93 @@ static void draw_help(void)
 	ink(9, COLOR_DIM);
 }
 
+static void draw_symbols(void)
+{
+	unsigned top = s_sym < 3u ? 0 : s_sym - 3u;
+	bool alt = SYMBOLS[s_sym].table != '/';
+	char *o;
+
+	if (top + ROWS > SYMBOL_COUNT)
+		top = SYMBOL_COUNT - ROWS;
+	put_n(put(put_n(L(-1), s_sym + 1u), "/"), SYMBOL_COUNT);
+	for (unsigned r = 0; r < ROWS; r++) {
+		const Symbol *y = &SYMBOLS[top + r];
+
+		o = put_col(put(L(r), top + r == s_sym ? ">" : " "), y->name, 17);
+		*o++ = y->table != '/' && s_overlay ? s_overlay : y->table;
+		*o++ = y->code;
+		*o = 0;
+		ink((int)r, top + r == s_sym ? COLOR_RX : COLOR_TEXT);
+	}
+	if (alt) {
+		o = put(L(7), "1 OVERLAY: ");
+		if (s_overlay) {
+			*o++ = s_overlay;
+			*o = 0;
+		} else
+			put(o, "NONE");
+	} else
+		put(L(7), "OVERLAY: ONLY WITH \\");
+	/* The radio's letters are all capitals, and V and v are two symbols. */
+	o = put(L(8), "CODE ");
+	*o++ = SYMBOLS[s_sym].table;
+	*o++ = SYMBOLS[s_sym].code;
+	put(o, SYMBOLS[s_sym].code >= 'a' && SYMBOLS[s_sym].code <= 'z' ? " SMALL LETTER" : "");
+	put(L(9), "MENU OK  2-9: LETTER");
+	ink(7, alt ? COLOR_TEXT : COLOR_DIM);
+	ink(8, COLOR_DIM);
+	ink(9, COLOR_DIM);
+}
+
+static void draw_bt(void)
+{
+	put(L(0), "BLUETOOTH IS ON.");
+	ink(0, COLOR_WARN);
+	put(L(1), "IT TAKES AUDIO AWAY:");
+	put(L(2), "BEACONS AND MESSAGES");
+	put(L(3), "ARE LOST.");
+	put(L(5), "1 TURN IT OFF");
+	put(L(6), "2 LEAVE IT ON");
+	put(L(9), "EXIT LEAVE IT ON");
+	ink(9, COLOR_DIM);
+}
+
 static void draw_bye(void)
 {
-	unsigned n = 0;
+	unsigned n = 0, on = (gAppsUptimeMs - s_bye_ms) / 1000u;
+	char *o;
 
-	put(L(1), "CLOSING THE APP");
-	ink(1, COLOR_ACCENT);
-	put(L(3), s_resumes ? "IT GOES ON RECEIVING" : "NOTHING IS RECEIVED");
-	put(L(4), s_resumes ? "ON THE MAIN SCREEN" : "UNTIL YOU OPEN IT");
-	for (unsigned i = 0; i < s_set.msgs; i++)
-		n += (s_list->v.msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT;
-	if (n && !s_resumes) {
-		put(put_n(L(6), n), " MSG WITHOUT ACK");
-		ink(6, COLOR_WARN);
+	put(put_n(L(-1), on < BYE_MS / 1000u ? BYE_MS / 1000u - on : 1u), "S");
+	put(L(0), "AFTER CLOSING:");
+	ink(0, COLOR_ACCENT);
+	put(L(1), s_keep ? " 1 STOP RECEIVING" : ">1 STOP RECEIVING");
+	ink(1, s_keep ? COLOR_TEXT : COLOR_RX);
+	if (s_mod_id >= 0) {
+		put(L(2), s_keep ? ">2 KEEP RECEIVING" : " 2 KEEP RECEIVING");
+		ink(2, s_keep ? COLOR_RX : COLOR_TEXT);
 	}
-	put(L(8), "EXIT     CLOSE NOW");
-	put(L(9), "ANOTHER KEY  GO BACK");
+	if (s_keep) {
+		o = put(L(4), "SIDE ");
+		*o++ = APP_Side();
+		put_freq(put(o, ": "), s_set.freq);
+		put(L(5), "MODULATION: APRS NG");
+		put(L(6), "THE SPEAKER IS OFF");
+		if (gMonBt) {
+			put(L(7), "TURN BLUETOOTH OFF");
+			ink(7, COLOR_WARN);
+		}
+	} else {
+		put(L(4), "NOTHING IS RECEIVED");
+		put(L(5), "UNTIL YOU OPEN IT");
+		for (unsigned i = 0; i < s_set.msgs; i++)
+			n += (s_list->v.msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT;
+		if (n) {
+			put(put_n(L(6), n), " MSG WITHOUT ACK");
+			ink(6, COLOR_WARN);
+		}
+	}
+	put(L(8), "EXIT OR MENU: OK");
+	put(L(9), "0 BACK TO THE APP");
 	ink(8, COLOR_DIM);
 	ink(9, COLOR_DIM);
 }
@@ -1656,10 +1757,13 @@ static void compose(void)
 	case V_CALL:
 	case V_GRID:
 	case V_ADD:
+	case V_OVER:
 	case V_TO:
 	case V_TEXT:
 	case V_BTEXT:
 	case V_RTEXT:   draw_text(); break;
+	case V_SYMBOL:  draw_symbols(); break;
+	case V_BT:      draw_bt(); break;
 	case V_CALLS:   draw_calls(); break;
 	case V_REPLY:
 	case V_REPLIES: draw_replies(); break;
@@ -1828,7 +1932,7 @@ static void send_beacon(void)
 
 	s_list->bcn_ms = gAppsUptimeMs;          /* refused too: again after its time, not at every tick */
 	s_list->bcn_sent = 1;
-	sn_position(info, s_set.lat, s_set.lon, '/', SYMBOL_CODE[s_tx.symbol], s_tx.text);
+	sn_position(info, s_set.lat, s_set.lon, (char)s_tx.table, (char)s_tx.symbol, s_tx.text);
 	if (transmit(info))
 		note("BEACON SENT");
 	s_bcn_now = false;
@@ -1997,23 +2101,27 @@ static void type_text(uint8_t view, const char *now)
 	go(view);
 	memset(s_w->ty, 0, sizeof s_w->ty);
 	put(s_w->ty, now);
-	TEXT_Start(&s_w->te, s_w->ty, view == V_GRID ? 8u : view == V_TEXT ? TEXT_LEN : view == V_BTEXT ? BEACON_LEN : view == V_RTEXT ?
+	TEXT_Start(&s_w->te, s_w->ty, view == V_GRID ? 8u : view == V_OVER ? 1u : view == V_TEXT ? TEXT_LEN : view == V_BTEXT ? BEACON_LEN : view == V_RTEXT ?
 		   REPLY_LEN : PK_CALL - 1u, view <= V_TO ? TEXT_CALL : TEXT_FREE);
 }
 
-static void write_to(const char *call)       /* "": to somebody who is not in a list */
+/* The quick replies, with one's own text after them. "": first ask who it is for. */
+static void write_to(const char *call)
 {
-	if (s_view != V_REPLY)
-		s_write_from = s_view;
+	s_write_from = s_view;
 	if (!s_set.call[0]) {
 		note("SET YOUR CALL: KEY 0");
 		if (s_view == V_STATION)
 			go(V_LIST);                  /* where the note is seen */
 		return;
 	}
-	if (call != s_w->to)
-		put(s_w->to, call);
-	type_text(call[0] ? V_TEXT : V_TO, "");
+	if (!call[0]) {
+		type_text(V_TO, "");
+		return;
+	}
+	put(s_w->to, call);
+	s_reply = REPLIES;                       /* MENU once more: write */
+	go(V_REPLY);
 }
 
 static void number_key(KEY_Code_t k, int d)
@@ -2134,7 +2242,8 @@ static void text_key(KEY_Code_t k)
 {
 	char *t = s_w->ty;
 	int32_t lat, lon;
-	uint8_t back = s_view == V_ADD ? V_CALLS : s_view == V_RTEXT ? V_REPLIES : s_view == V_TO || s_view == V_TEXT ? s_write_from : V_SETUP;
+	uint8_t back = s_view == V_ADD ? V_CALLS : s_view == V_RTEXT ? V_REPLIES : s_view == V_TO ? s_write_from : s_view == V_TEXT ? V_REPLY :
+		       s_view == V_OVER ? V_SYMBOL : V_SETUP;
 	unsigned n;
 
 	s_bad = false;
@@ -2151,12 +2260,17 @@ static void text_key(KEY_Code_t k)
 		t[--n] = 0;
 	if (s_view == V_TO && n >= 2u) {         /* also a service, such as SMSGTE */
 		put(s_w->to, t);
-		type_text(V_TEXT, "");
+		s_reply = REPLIES;
+		go(V_REPLY);
 		return;
 	}
 	if (s_view == V_TEXT && n) {
 		send_text(s_w->to, t);
 		back = V_MSGS;                       /* how it goes is seen there */
+	} else if (s_view == V_OVER && (!n || t[0] != '-')) {
+		s_overlay = t[0];
+		go(back);
+		return;                              /* saved with the symbol */
 	} else if (s_view == V_BTEXT)
 		put(s_tx.text, t);
 	else if (s_view == V_RTEXT)
@@ -2202,11 +2316,21 @@ static void open_row(unsigned r)
 			pk_to_grid(b, s_set.lat, s_set.lon);
 		type_text(V_GRID, b);
 		return;
-	case 3: s_tx.symbol = (uint8_t)((s_tx.symbol + 1u) % SYMBOLS); break;
+	case 3: {
+		int sym = sy_find((char)s_tx.table, (char)s_tx.symbol);
+
+		s_sym = (uint8_t)(sym < 0 ? 0 : sym);
+		s_overlay = s_tx.table == '/' || s_tx.table == '\\' ? 0 : (char)s_tx.table;
+		go(V_SYMBOL);
+		return;
+	}
 	case 4: type_text(V_BTEXT, s_tx.text); return;
 	case 5: s_tx.every = (uint8_t)((s_tx.every + 1u) % EVERY); break;
 	case 6: s_tx.path = (uint8_t)((s_tx.path + 1u) % SN_PATHS); break;
-	case 7: go(V_REPLIES); return;
+	case 7:
+		s_reply = 0;
+		go(V_REPLIES);
+		return;
 	case 10: s_set.rule = (uint8_t)((s_set.rule + 1u) % AL_RULES); break;
 	case 11: go(V_HOURS); return;
 	case 12: go(V_KM); return;
@@ -2271,9 +2395,8 @@ static void alert_key(KEY_Code_t k)
 		read_msg(s_al_msg);
 		if (k == KEY_ACT_MENU) {
 			s_msg = s_al_msg;
-			put(s_w->to, s_list->v.msgs[s_msg].call);
-			s_write_from = V_MSGS;
-			go(V_REPLY);
+			s_view = V_MSG;                  /* EXIT from the replies: the message */
+			write_to(s_list->v.msgs[s_msg].call);
 		}
 	} else if (was == A_BEACON && k == KEY_ACT_MENU && find(s_w->al.call) >= 0) {
 		mark(find(s_w->al.call));
@@ -2281,11 +2404,74 @@ static void alert_key(KEY_Code_t k)
 	}
 }
 
+/* ---- the radio's own menu */
+static const MenuFeature_t *menu(void) { return (const MenuFeature_t *)SYS_Feature(SYS_FEATURE_MENU, 1); }
+
+/* The list setting of that name; or with name 0 MODULATION, whatever the language: AUTO, FM, AM, USB, then the modes of the apps
+ * (the keys' lists have the apps' names too). ng then gets our place in it. -1: not there. */
+static int menu_row(const char *name, int *ng)
+{
+	const MenuFeature_t *m = menu();
+	SetRow_t r;
+	char t[24];
+	int id;
+
+	for (int sec = 0; m && sec < m->sections(); sec++)
+		for (int i = 0; (id = m->row(sec, i)) >= 0; i++) {
+			if (!m->get(id, &r) || r.kind != SETK_LIST)
+				continue;
+			if (name) {
+				if (same(r.name, name))
+					return id;
+				continue;
+			}
+			if (r.a < 5 || !same(m->option(id, 1, t), "FM") || !same(m->option(id, 3, t), "USB"))
+				continue;
+			for (int k = 4; k < r.a; k++)
+				if (same(m->option(id, k, t), "APRS NG")) {
+					*ng = k;
+					s_mod_on = r.b == k;
+					return id;
+				}
+		}
+	return -1;
+}
+
+static void mode_look(void)
+{
+	s_mod_on = false;
+	s_mod_id = menu_row(0, &s_mod_ng);
+}
+
+static AppsResult_t close_app(void)
+{
+	s_leave_set = s_mod_id >= 0 && (s_keep || s_mod_on);
+	return APPS_EXIT;
+}
+
+/* After the receiver is the system's again: the selected side to our mode and frequency, or back to FM. */
+static void mode_set(void)
+{
+	const MenuFeature_t *m = menu();
+	char t[6];
+	bool ok = true;
+
+	if (!m || (s_keep == s_mod_on && (!s_keep || gVfo.freq == s_set.freq)))
+		return;                              /* it is so already */
+	if (s_keep && (gVfo.freq != s_set.freq || APP_ChannelMode()))
+		ok = APP_TuneFreq(s_set.freq);       /* to the VFO from a memory channel, which would get the mode for good */
+	put_n(t, s_keep ? (uint32_t)s_mod_ng : 1u);  /* 1: FM */
+	if (!ok || m->put(s_mod_id, t))
+		APP_ModeSay("MODE NOT CHANGED", COLOR_WARN);
+}
+
 static AppsResult_t list_key(KEY_Code_t k, int d)   /* the keys that both lists have */
 {
 	if (k == KEY_ACT_EXIT) {
 		s_bye_from = s_view;
 		s_bye_ms = gAppsUptimeMs;
+		mode_look();
+		s_keep = s_mod_on;                   /* as it is now */
 		go(V_BYE);
 	} else if (k == KEY_STAR)
 		go(s_view == V_LIST ? V_MSGS : V_LIST);
@@ -2326,9 +2512,49 @@ static AppsResult_t key(KEY_Code_t k)
 	}
 	switch (s_view) {
 	case V_BYE:
+		if (d == 1 || (d == 2 && s_mod_id >= 0)) {
+			s_keep = d == 2;
+			return close_app();
+		}
+		if (k == KEY_ACT_EXIT || k == KEY_ACT_MENU)
+			return close_app();
+		if (move) {
+			s_keep = !s_keep && s_mod_id >= 0;
+			s_bye_ms = gAppsUptimeMs;
+		} else if (d == 0)
+			go(s_bye_from);
+		break;
+	case V_BT:
+		if (d == 1) {
+			const MenuFeature_t *m = menu();
+			int id = menu_row("BLUETOOTH", 0);
+
+			if (m && id >= 0 && !m->put(id, "0")) {
+				s_bt_off = true;
+				note(s_bt_link ? "CLOSE AND OPEN AGAIN" : "BLUETOOTH IS OFF NOW");
+			} else
+				note("USE THE RADIO'S MENU");
+			go(V_LIST);
+		} else if (d == 2 || k == KEY_ACT_EXIT)
+			go(V_LIST);
+		break;
+	case V_SYMBOL:
 		if (k == KEY_ACT_EXIT)
-			return APPS_EXIT;
-		go(s_bye_from);
+			go(V_SETUP);
+		else if (move)
+			s_sym = step(k, s_sym, SYMBOL_COUNT);
+		else if (d >= 2)
+			s_sym = (uint8_t)sy_letter(s_sym, (unsigned)d);
+		else if (d == 1 && SYMBOLS[s_sym].table != '/') {
+			char t[2] = { s_overlay, 0 };
+
+			type_text(V_OVER, t);
+		} else if (k == KEY_ACT_MENU) {
+			s_tx.symbol = (uint8_t)SYMBOLS[s_sym].code;
+			s_tx.table = (uint8_t)(SYMBOLS[s_sym].table != '/' && s_overlay ? s_overlay : SYMBOLS[s_sym].table);
+			changed();
+			go(V_SETUP);
+		}
 		break;
 	case V_LIST:
 		i = marked();
@@ -2362,9 +2588,7 @@ static AppsResult_t key(KEY_Code_t k)
 			Msg *m = &s_list->v.msgs[s_msg];
 
 			if (!(m->flags & M_OUT)) {
-				put(s_w->to, m->call);
-				s_write_from = V_MSGS;
-				go(V_REPLY);
+				write_to(m->call);
 			} else if (m->flags & (M_LOST | M_REJ)) {
 				m->flags &= (uint8_t)~(M_ENDED | M_OLD);
 				m->tries = 0;
@@ -2376,14 +2600,17 @@ static AppsResult_t key(KEY_Code_t k)
 		break;
 	case V_REPLY:
 		if (k == KEY_ACT_EXIT)
-			go(V_MSG);
-		else if (!s_set.call[0])
-			break;
-		else if (k == KEY_ACT_MENU)
-			write_to(s_w->to);
-		else if (d >= 1 && d <= (int)REPLIES) {
-			send_text(s_w->to, s_tx.reply[d - 1]);
-			go(V_MSGS);
+			go(s_write_from);
+		else if (move)
+			s_reply = step(k, s_reply, REPLIES + 1u);
+		else if (k == KEY_ACT_MENU || (d >= 1 && d <= (int)REPLIES + 1)) {
+			s_reply = d >= 1 ? (uint8_t)(d - 1) : s_reply;
+			if (s_reply == REPLIES)
+				type_text(V_TEXT, "");
+			else {
+				send_text(s_w->to, s_tx.reply[s_reply]);
+				go(V_MSGS);
+			}
 		}
 		break;
 	case V_REPLIES:
@@ -2435,6 +2662,7 @@ static AppsResult_t key(KEY_Code_t k)
 	case V_CALL:
 	case V_GRID:
 	case V_ADD:
+	case V_OVER:
 	case V_TO:
 	case V_TEXT:
 	case V_BTEXT:
@@ -2495,6 +2723,7 @@ static void mode_end(void)
 		return;
 	listen_stop();
 	s_list->mode_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	s_list->mode_freq = s_mode_freq;
 	seal();
 	BK4819_WriteRegister(0x2Bu, s_keep2b);
 	RADIO_Apply();
@@ -2529,6 +2758,18 @@ static void mode_hears(void)
 		mode_deaf();
 }
 
+static void mode_notice(void)
+{
+	char t[22];
+
+	if (gMonBt)
+		note("TURN BLUETOOTH OFF");
+	else if (s_mode_freq != s_set.freq) {
+		put_freq(put(t, "RX ONLY, NOT "), s_set.freq);
+		note(t);
+	}
+}
+
 static void mode_tick(bool run)
 {
 	uint32_t now = gAppsUptimeMs, len;
@@ -2538,6 +2779,10 @@ static void mode_tick(bool run)
 	if (!s_w)
 		return;
 	receive();
+	if (s_notice_ms && now - s_notice_ms >= 5000u) {   /* the system's SAVED went over the first, right after a change */
+		s_notice_ms = 0;
+		mode_notice();
+	}
 	mode_hears();
 	mode_regs();
 	filters();
@@ -2552,8 +2797,8 @@ static void mode_tick(bool run)
 
 static void mode_start(void)
 {
-	bool again = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 5000u;
-	char t[22];
+	/* started again where it was, as after saving: nothing to say. Another frequency starts it again too, and that is news. */
+	bool again = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 5000u && s_list->mode_freq == gAppMode;
 
 	s_mode_freq = gAppMode;
 	s_start_ms = gAppsUptimeMs;
@@ -2564,11 +2809,9 @@ static void mode_start(void)
 	listen_start();
 	if (!s_on)
 		mode_deaf();
-	else if (!again && gMonBt)
-		note("TURN BLUETOOTH OFF");
-	else if (!again && s_mode_freq != s_set.freq) {
-		put_freq(put(t, "RX ONLY, NOT "), s_set.freq);
-		note(t);
+	else if (!again) {
+		mode_notice();
+		s_notice_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
 	}
 }
 
@@ -2576,6 +2819,8 @@ static void enter(void)
 {
 	uint32_t len = 0;
 	uint8_t *ram = SCRATCH_Get(&len);
+
+	bool bt = gMonBt != 0;
 
 	s_mode = gAppMode != 0;
 	if (!s_mode)
@@ -2595,7 +2840,8 @@ static void enter(void)
 		mode_start();
 		return;
 	}
-	s_resumes = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 2000u;
+	if (bt)
+		s_view = V_BT;
 	s_full = true;
 	s_key_ms = s_draw_ms = gAppsUptimeMs;
 	RADIO_ProbeBegin();
@@ -2618,7 +2864,11 @@ static void leave(void)
 	seal();                                  /* what the flash did not take goes on from here the next time */
 	BK4819_WriteRegister(0x2Bu, s_keep2b);
 	RADIO_ProbeEnd();
+	if (s_leave_set)
+		mode_set();
 	release();
+	if (s_bt_off)
+		BT_Init(0);                          /* last: a heap of Bluetooth's goes with it */
 }
 
 static AppsResult_t tick(bool full)
@@ -2638,7 +2888,7 @@ static AppsResult_t tick(bool full)
 	sending();
 	save(false);
 	draw(full);
-	return s_view == V_BYE && gAppsUptimeMs - s_bye_ms >= BYE_MS ? APPS_EXIT : APPS_STAY;
+	return s_view == V_BYE && gAppsUptimeMs - s_bye_ms >= BYE_MS ? close_app() : APPS_STAY;
 }
 
 USER_APP_RX("APRS NG", enter, key, tick, leave,
