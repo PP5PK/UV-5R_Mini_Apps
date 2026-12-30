@@ -16,7 +16,8 @@ static char scr[11][40];
 uint32_t gAppsUptimeMs = 5000;
 uint8_t gMonBt;
 BtLeStats_t gBtLe;
-uint8_t *SCRATCH_Get(uint32_t *n) { *n = sizeof scratch; return scratch; }
+static void end_bg(void);
+uint8_t *SCRATCH_Get(uint32_t *n) { end_bg(); *n = sizeof scratch; return scratch; }
 static uint32_t f_load(uint32_t k, void *b, uint32_t n) { if (k != flash_key) return 0; n = n < flash_len ? n : flash_len; memcpy(b, flash, n); return n; }
 static uint32_t f_save(uint32_t k, const void *b, uint32_t n) { if (flash_no || n > 4076) return 0; flash_key = k; flash_len = n; memcpy(flash, b, n); saves++; return n; }
 static const StorageFeature_t STORE = { .size = sizeof(StorageFeature_t), .rev = 2, .load = f_load, .save = f_save };
@@ -69,10 +70,17 @@ void RADIO_ProbeBegin(void) {}
 void RADIO_ProbeEnd(void) {}
 void RADIO_ProbeListen(uint32_t f) { (void)f; }
 bool FMRX_BeepPrepare(void) { DAC_DRIVE |= DRIVE_LET | DRIVE_ON; return true; }
+uint32_t gAppMode; static char said[24]; static void (*bg)(bool); static int applied;
+void APP_ModeSay(const char *t, uint16_t c) { (void)c; if (strlen(t) > 21) { bad++; printf("WRONG: long for the main screen: %s\n", t); } snprintf(said, sizeof said, "%s", t); }
+bool APP_Background(void (*t)(bool)) { bg = t; return true; }
+void RADIO_Apply(void) { applied++; }
+uint16_t BK4819_GetRSSI(void) { return rssi; }
 bool WIRE_Start(WireTap_t t) { (void)t; return true; }
 void WIRE_Stop(void) {}
 uint16_t RADIO_ProbeLevel(void) { return rssi; }
 uint32_t WIRE_Filled(void) { return 0; }
+
+static void end_bg(void) { void (*t)(bool) = bg; bg = 0; if (t) t(false); }
 
 /* ---- the hand */
 static bool open_app;
@@ -126,7 +134,7 @@ static void hear(const char *from, const char *digi, const char *info)
 static void fresh(void)                      /* the system clears the app's RAM when it opens */
 {
 	s_view = s_alert = s_page = s_msg = s_msg_top = s_call = s_call_top = s_top = s_sel_row = 0;
-	s_sel[0] = 0; s_note = s_active = s_bcn_now = false; s_acks = 0; s_floor = 0; memset(s_last_ms, 0, sizeof s_last_ms);
+	s_sel[0] = 0; s_note = s_active = s_bcn_now = s_told = s_resumes = false; s_change_ms = s_save_ms = 0; s_acks = 0; s_floor = 0; memset(s_last_ms, 0, sizeof s_last_ms);
 }
 static void setting(void) { s_set.lat = -156677; s_set.lon = -298810; s_set.has_pos = 1; memcpy(s_set.call, "PP5PK-7", 8); changed(); run(6000); }
 
@@ -197,6 +205,18 @@ int main(int argc, char **argv)
 	/* what 0.5 saved */
 	keys("EE"); { static uint8_t v5[4096]; Saved *v = (Saved *)v5; memcpy(v5, flash, sizeof *v); v->msgs[0].flags = M_READ; memcpy(flash, v5, offsetof(Saved, tx)); flash_key = SAVE_05; flash_len = offsetof(Saved, tx); }
 	memset(scratch, 0, sizeof scratch); fresh(); open_it(); is("0.5's messages", s_set.msgs, 4 + 0); is("0.5's call", same(s_set.call, "PP5PK-7"), 1); is("first delay", s_tx.delay, 300); is("first reply", same(s_tx.reply[1], "QSL"), 1);
+
+	/* as a mode of the main screen */
+	keys("EE"); if (open_app) { APP_USER.leave(); open_app = false; } s_mode = false; flash_no = 0; s_set.rule = AL_ALL; seal();
+	#define MODE(f) do { fresh(); gAppMode = f; APP_USER.enter(); APP_USER.leave(); gAppMode = 0; } while (0)
+	#define GO(t) for (uint32_t z = 0; z < (t); z += 10) { gAppsUptimeMs += 10; if (bg) bg(true); else MODE(14439000); }
+	run(10000); MODE(14557000); see("only listens", 0, scr[0]); is("elsewhere", strcmp(said, "RX ONLY, NOT 144.390"), 0); end_bg(); run(10000); said[0] = 0; MODE(14439000); is("runs", bg != 0, 1); is("quiet", said[0], 0);
+	uint8_t fr[200]; gVfo.freq = 14439000; k = sents; unsigned nf = notified; was = saves; int had = s_set.msgs;
+	#define AIR(from, info) do { unsigned n = adr(fr, "APRS", 0); n += adr(fr + n, from, 1); fr[n++] = 3; fr[n++] = 0xF0; memcpy(fr + n, info, strlen(info)); frame(fr, n + (unsigned)strlen(info), false); } while (0)
+	AIR("PY5ABC-9", "!2607.00S/04950.00W>"); is("says who", strncmp(said + 4, "PY5ABC-9 ", 9), 0); is("no light for it", notified, nf); GO(2000);
+	AIR("PY5ABC-9", ":PP5PK-7  :IN THE MODE{77"); is("message", strcmp(said, "MSG FROM PY5ABC-9"), 0); is("light", notified - nf, 1); is("no text drawn", strncmp(said, "MSG", 3), 0); GO(5000); is("acked", strcmp(sent, ":PY5ABC-9 :ack77"), 0); is("one", sents - k, 1); is("radio put back", applied > 0, 1); is("mine back", gVfo.freq, 14439000);
+	GO(4000); is("written by itself", saves > was, 1); is("still runs", bg != 0, 1); is("kept", s_set.msgs, had + 1 > (int)MESSAGES ? (int)MESSAGES : had + 1); is("written", s_save, 0);
+	end_bg(); is("let go", s_w == 0 && !s_on, 1); fresh(); open_it(); see("shown when opened", 0, "MSG FOR YOU"); run(600); keys("E"); keys("E"); see("goes on", 4, "IT GOES ON RECEIVING"); keys("E"); fresh(); open_it();
 
 	/* full lists, then anything at all */
 	for (int i = 0; i < 40; i++) { char a[12], t[40]; sprintf(a, "PP5%c%c-%d", 'A' + i % 7, 'A' + i % 11, i % 16); sprintf(t, ":PP5PK-7  :NUMBER %d{%d", i, i); hear(a, "", t); hear(a, "", "!2616.00S/05010.00W-"); keys("E"); }

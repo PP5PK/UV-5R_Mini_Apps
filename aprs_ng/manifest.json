@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.6",
+  "version": "0.7",
   "author": "@PP5PK",
   "category": "Digital",
-  "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: it transmits. Messages with ACK, repeats and quick replies, and your beacon by a key or every 10 to 60 minutes",
+  "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as a mode in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
+  "news": "New: a mode for the main screen. Choose APRS NG in MODULATION and it receives, alerts and answers without the app open",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",

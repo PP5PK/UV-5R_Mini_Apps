@@ -21,11 +21,12 @@
 #include "ng_send.h"
 #include "store/calib.h"
 
-#define APP_VERSION "0.6"
+#define APP_VERSION "0.7"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
-#define APP_WARN    "Transmits by itself while it is open: ACKs for the messages to you and, if you turn it on, beacons."
+#define APP_WARN    "Transmits by itself, open or as a mode: ACKs for the messages to you and, if you turn it on, beacons."
+#define APP_MODE    1                    /* MODULATION on the main screen: APRS NG */
 #define APP_BT      1                    /* so that the system leaves Bluetooth alone while the app is open: see bt_quiet() */
 
 extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
@@ -37,7 +38,7 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define SAVE_KEY  0x474E3033u            /* "30NG": the layout of Saved */
 #define SAVE_05   0x474E3032u            /* 0.5: Saved without its last part */
 #define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3033u
+#define KEPT_KEY  0x4B4E3034u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -111,6 +112,7 @@ typedef struct {
 	uint32_t key, stamp;                 /* stamp: gAppsUptimeMs then; later than now means that the radio started again */
 	uint16_t sum, n;
 	uint32_t unsaved;
+	uint32_t mode_ms;                    /* when it last stopped as a mode of the main screen; 0: never */
 	uint32_t bcn_ms, bcn_sent;           /* when the last beacon went, if one did */
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
@@ -164,6 +166,11 @@ static uint8_t  s_bye_from;              /* the list where EXIT was pressed */
 static uint32_t s_bye_ms;
 static uint8_t  s_page, s_msg, s_msg_top, s_call, s_call_top;
 static bool     s_note;
+static bool     s_mode;                  /* no screen of its own: a mode of the main screen */
+static bool     s_resumes;               /* it was one until the app opened, so it goes on after closing */
+static uint32_t s_mode_freq, s_start_ms, s_change_ms, s_regs_ms;
+static uint8_t  s_silent;
+static bool     s_told;
 static uint8_t  s_write_from, s_reply;   /* the view where the writing began; the quick reply marked */
 static uint8_t  s_acks, s_acked_at;
 static bool     s_bcn_now;               /* key 1 */
@@ -318,6 +325,21 @@ static void listen_stop(void)
 	s_on = false;
 }
 
+/* As a mode the radio stays the system's. Its squelch mutes the chip's output, and we need that open; the loudspeaker is kept
+ * off by line_keep. A narrow channel would cut the tones. */
+static void mode_regs(void)
+{
+	uint16_t r = BK4819_ReadRegister(0x47u);
+
+	if ((r & 0x0F00u) != 0x0100u)            /* the output: FM */
+		BK4819_WriteRegister(0x47u, (uint16_t)((r & ~0x0F00u) | 0x0100u));
+	if (gAppsUptimeMs - s_regs_ms >= 250u) {
+		s_regs_ms = gAppsUptimeMs;
+		if (BK4819_ReadRegister(0x43u) != 0x3028u)
+			BK4819_WriteRegister(0x43u, 0x3028u);   /* wide */
+	}
+}
+
 static void listen_start(void)
 {
 	listen_stop();
@@ -326,8 +348,13 @@ static void listen_start(void)
 	s_hi = -32768;
 	s_swing_n = 0;
 	s_swing = SWING_NEW;
-	RADIO_ProbeListen(s_set.freq);           /* wide FM, no tone squelch, audio open */
-	GPIO_Write(PIN_LED_RX, false);           /* it lit the green LED for as long as the app is open */
+	if (s_mode) {
+		s_regs_ms = gAppsUptimeMs - 250u;
+		mode_regs();
+	} else {
+		RADIO_ProbeListen(s_set.freq);       /* wide FM, no tone squelch, audio open */
+		GPIO_Write(PIN_LED_RX, false);       /* it lit the green LED for as long as the app is open */
+	}
 	filters();
 	decoder_reset();
 	s_filled_was = 0;
@@ -382,6 +409,7 @@ static void seal(void)
 static void changed(void)
 {
 	s_save = 1;
+	s_change_ms = gAppsUptimeMs;
 	s_dirty = true;
 	seal();
 }
@@ -453,7 +481,12 @@ static void beacon(Station *s, const Station *before, const Packet *p)
 	s->had_bcn = 1;
 	s->bcn_ms = now;
 	if (s_set.call[0] && same(p->call, s_set.call)) {
-		if (s_set.own && !again && s_alert != A_MSG && !typing()) {
+		if (s_mode && s_set.own && !again) {
+			char t[22];
+
+			put(put(t, p->via[0] ? "HEARD VIA " : "HEARD DIRECTLY"), p->via);
+			note(t);
+		} else if (s_set.own && !again && s_alert != A_MSG && !typing()) {
 			s_w->al = *p;
 			alert(A_OWN);
 		}
@@ -467,7 +500,7 @@ static void beacon(Station *s, const Station *before, const Packet *p)
 	}
 	if (why == AL_QUIET || s_alert == A_MSG || typing())
 		return;
-	if (s_set.line)
+	if (s_set.line || s_mode)
 		note_beacon(&s->p, why);
 	else {
 		s_w->al = s->p;
@@ -578,6 +611,13 @@ static void message(const char *from, const PkMessage *t)
 		    && now - m[i].ms < (t->no[0] ? 3600000u : 600000u))
 			return;
 	(void)add_msg(from, t->text, t->no, 0);
+	if (s_mode) {                            /* opened, the app shows it as it does with any other */
+		char b[22];
+
+		put(put(b, "MSG FROM "), from);
+		note(b);
+		APP_Notify();                        /* and the envelope in the top bar until then */
+	}
 }
 
 /* ack: ACK or REJ for the one with this number, which may have a } after it */
@@ -928,6 +968,10 @@ static void note(const char *t)              /* the first 20 characters */
 {
 	unsigned n = 0;
 
+	if (s_mode) {
+		APP_ModeSay(t, COLOR_INFO);
+		return;
+	}
 	while (n < 20u && t[n])
 		n++;
 	memcpy(s_w->note, t, n);
@@ -1578,11 +1622,11 @@ static void draw_bye(void)
 
 	put(L(1), "CLOSING THE APP");
 	ink(1, COLOR_ACCENT);
-	put(L(3), "NOTHING IS RECEIVED");
-	put(L(4), "UNTIL YOU OPEN IT");
+	put(L(3), s_resumes ? "IT GOES ON RECEIVING" : "NOTHING IS RECEIVED");
+	put(L(4), s_resumes ? "ON THE MAIN SCREEN" : "UNTIL YOU OPEN IT");
 	for (unsigned i = 0; i < s_set.msgs; i++)
 		n += (s_list->v.msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT;
-	if (n) {
+	if (n && !s_resumes) {
 		put(put_n(L(6), n), " MSG WITHOUT ACK");
 		ink(6, COLOR_WARN);
 	}
@@ -1707,7 +1751,7 @@ static bool transmit(const char *info)
 
 	if (!n)
 		return false;
-	if ((s_view == V_LIST || s_view == V_MSGS) && !s_alert) {
+	if (!s_mode && (s_view == V_LIST || s_view == V_MSGS) && !s_alert) {
 		Print(8, "SENDING", COLOR_WARN);
 		s_w->shown[9][0] = 0;
 		s_w->shown_color[9] = COLOR_BG;
@@ -1731,7 +1775,10 @@ static bool transmit(const char *info)
 	}
 	gVfo = was;
 	if (!why) {
-		RADIO_ProbeBegin();                  /* the transmitter ended it */
+		if (s_mode)
+			RADIO_Apply();                   /* the channel's own tones and width again */
+		else
+			RADIO_ProbeBegin();              /* the transmitter ended it */
 		listen_start();
 	}
 	if (!ok)
@@ -1743,7 +1790,7 @@ static bool transmit(const char *info)
 static bool channel_busy(void)
 {
 	uint32_t now = gAppsUptimeMs;
-	uint16_t v = RADIO_ProbeLevel();             /* half dB */
+	uint16_t v = s_mode ? BK4819_GetRSSI() : RADIO_ProbeLevel();   /* half dB */
 
 	if (!s_floor || v < s_floor)
 		s_floor = v;
@@ -1807,8 +1854,8 @@ static void sending(void)
 	bool auto_bcn;
 	char info[SN_INFO], t[12];
 
-	if (!s_on || !s_set.call[0])
-		return;
+	if (!s_on || !s_set.call[0] || (s_mode && s_mode_freq != s_set.freq))
+		return;                              /* as a mode only on the APRS frequency of the setup */
 	for (unsigned i = s_set.msgs; i--; ) {   /* the oldest first */
 		Msg *c = &s_list->v.msgs[i];
 
@@ -2436,12 +2483,103 @@ static AppsResult_t key(KEY_Code_t k)
 }
 
 /* ------------------------------------------------------------------------------------------------ in and out */
+static void release(void)
+{
+	free(s_w);
+	s_w = 0;
+}
+
+static void mode_end(void)
+{
+	if (!s_w)
+		return;
+	listen_stop();
+	s_list->mode_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	seal();
+	BK4819_WriteRegister(0x2Bu, s_keep2b);
+	RADIO_Apply();
+	release();
+}
+
+static void mode_deaf(void)                  /* it tries again every 5 s, but says so only once */
+{
+	if (!s_told)
+		note(gMonBt ? "TURN BLUETOOTH OFF" : "APRS: NO AUDIO");
+	s_told = true;
+}
+
+/* The input is lost when the radio goes to sleep with its screen, as the system then closes the DAC: opened again. */
+static void mode_hears(void)
+{
+	bool lost = !(DAC_DRIVE & DRIVE_ON);
+
+	if (s_swing != SWING_NEW && s_swing < SWING_MIN) {
+		if (s_silent < 255u)
+			s_silent++;
+	} else
+		s_silent = 0;
+	if (!lost && s_on && s_silent < 200u)    /* 2 s: an open receiver always hisses */
+		return;
+	if (gAppsUptimeMs - s_start_ms < 5000u)
+		return;
+	s_start_ms = gAppsUptimeMs;
+	s_silent = 0;
+	listen_start();
+	if (!s_on)
+		mode_deaf();
+}
+
+static void mode_tick(bool run)
+{
+	uint32_t now = gAppsUptimeMs, len;
+
+	if (!run)
+		mode_end();
+	if (!s_w)
+		return;
+	receive();
+	mode_hears();
+	mode_regs();
+	filters();
+	sending();
+	/* The system gives an app its place in the flash only while it opens. So for a new message the mode ends here, by giving the
+	 * scratch RAM back, and the system starts it again at once: enter() then saves. */
+	if (s_save && !s_active && !s_acks && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
+		s_save_ms = now;
+		(void)SCRATCH_Get(&len);             /* mode_end has run when this returns: nothing of ours is left to touch */
+	}
+}
+
+static void mode_start(void)
+{
+	bool again = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 5000u;
+	char t[22];
+
+	s_mode_freq = gAppMode;
+	s_start_ms = gAppsUptimeMs;
+	s_keep2b = BK4819_ReadRegister(0x2Bu);
+	if (s_save)
+		save(true);
+	s_save_ms = gAppsUptimeMs - (again ? 0 : 30000u);
+	listen_start();
+	if (!s_on)
+		mode_deaf();
+	else if (!again && gMonBt)
+		note("TURN BLUETOOTH OFF");
+	else if (!again && s_mode_freq != s_set.freq) {
+		put_freq(put(t, "RX ONLY, NOT "), s_set.freq);
+		note(t);
+	}
+}
+
 static void enter(void)
 {
 	uint32_t len = 0;
 	uint8_t *ram = SCRATCH_Get(&len);
 
-	bt_quiet();                              /* before malloc: a heap of Bluetooth's goes with it */
+	s_mode = gAppMode != 0;
+	if (!s_mode)
+		bt_quiet();                          /* before malloc: a heap of Bluetooth's goes with it */
 	s_w = (Work *)malloc(sizeof *s_w);
 	if (!s_w)
 		return;
@@ -2453,6 +2591,11 @@ static void enter(void)
 		load();
 		seal();
 	}
+	if (s_mode) {
+		mode_start();
+		return;
+	}
+	s_resumes = s_list->mode_ms && gAppsUptimeMs - s_list->mode_ms < 2000u;
 	s_full = true;
 	s_key_ms = s_draw_ms = gAppsUptimeMs;
 	RADIO_ProbeBegin();
@@ -2464,14 +2607,18 @@ static void leave(void)
 {
 	if (!s_w)
 		return;
+	if (s_mode) {                            /* at once after enter */
+		if (!APP_Background(mode_tick))
+			mode_end();
+		return;
+	}
 	listen_stop();
 	TEXT_End();
 	save(true);
 	seal();                                  /* what the flash did not take goes on from here the next time */
 	BK4819_WriteRegister(0x2Bu, s_keep2b);
 	RADIO_ProbeEnd();
-	free(s_w);
-	s_w = 0;
+	release();
 }
 
 static AppsResult_t tick(bool full)

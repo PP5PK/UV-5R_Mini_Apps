@@ -3,10 +3,10 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.6 receives and transmits: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 0.7 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
-**It transmits by itself while it is open:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
+**It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
 Without a callsign in the setup it never transmits. The radio's own TX LOCK and band limits apply.
 
 **Turn BLUETOOTH off in the radio's menu.** The system's Bluetooth link takes audio samples away, and few packets are left.
@@ -63,6 +63,18 @@ numbers and `*` deletes.
 In the call list, `PP5ABC` is only that station without an SSID and `PP5ABC*` all that begin so; key 2 changes between the two. What is
 not a whole callsign, such as `PY5`, gets its `*` by itself. An exact callsign wins over one with `*`.
 
+## On the main screen
+
+In the radio's menu, MODULATION has APRS NG after FM, AM and USB. With it on, that side receives APRS without the app being open:
+
+- the bottom line says for 8 seconds which station was heard, by the alert rules of the setup, or `MSG FROM PY5ABC-9`
+- a message also turns the screen on, blinks the green LED and leaves an envelope in the top bar. Open the app to read it
+- ACKs, repeats and beacons go on, but only if the side is on the frequency of the setup; else it says `RX ONLY, NOT 145.570`
+
+The loudspeaker is off while the mode is on, for voices and key beeps too, and dual watch waits. The mode pauses while an app is open, the
+radio scans or you transmit, and starts again by itself. For a new message it restarts once, a few seconds later, to save it.
+Set MODULATION back to FM to end it.
+
 ## Sending
 
 MENU on a message received opens the quick replies: 1 to 6 sends one, MENU writes another text. What you send is in the same list:
@@ -84,8 +96,7 @@ sends, about a second, it neither receives nor reads the keys. The screen says w
 An alert turns the screen on and blinks the green LED three times. Messages for you always give one, also from a station with NEVER.
 It waits while you type. Closed with a key, a message is READ; when its time runs out it stays NEW.
 
-The app does not go on in the background: closed, it receives nothing and sends nothing; a message without its ACK goes on when you open it
-again.
+Closed, the app receives nothing and sends nothing, unless its mode is on; a message without its ACK goes on when you open it again.
 
 The last 16 messages are kept with the radio off. The stations are kept only while it is on: after that all are new again. A message
 repeated by its sender within the hour is not listed twice.
