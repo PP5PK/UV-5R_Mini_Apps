@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.9 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 0.10 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -52,8 +52,8 @@ numbers and `*` deletes.
 | | 4 OWN BEACON | an alert when a digipeater repeats your own beacon |
 | | 5 CALL LIST | up to 20 callsigns that ALWAYS or NEVER give an alert, whatever row 1 says |
 | | 6 BEACON VIEW | FULL: the whole screen; LINE: the last line of the lists |
-| | 7 BEACON TIME | 3, 5 or 10 seconds |
-| | 8 MSG TIME | 10 or 30 seconds, or HOLD: until a key |
+| | 7 BEACON TIME | 2, 3, 5, 7, 10, 15, 20 or 30 seconds; 5 at first |
+| | 8 MSG TIME | 5, 10, 15, 30 or 60 seconds, or HOLD: until a key; HOLD at first |
 | RADIO | 1 RX MODE | see below |
 | | 2 FREQ | 130 to 174 MHz, six digits. 145.570 at first |
 | | 3 MSG RETRY | how many times a message goes again without an ACK: 0 to 5, 3 at first |
@@ -120,7 +120,8 @@ It waits while you type. Closed with a key, a message is READ; when its time run
 
 A message without its ACK when the app closes goes on when you open it again.
 
-The last 16 messages are kept with the radio off. The stations are kept only while it is on: after that all are new again. A message
+The last 16 messages are kept with the radio off. Key 8 on an open message, twice, deletes it; one that still waits for its ACK is then not
+sent again. The stations are kept only while it is on: after that all are new again. A message
 repeated by its sender within the hour is not listed twice.
 
 ## RX MODE

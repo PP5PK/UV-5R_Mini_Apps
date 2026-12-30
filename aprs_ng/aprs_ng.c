@@ -23,7 +23,7 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "0.9"
+#define APP_VERSION "0.10"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -41,7 +41,7 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define SAVE_KEY  0x474E3033u            /* "30NG": the layout of Saved */
 #define SAVE_05   0x474E3032u            /* 0.5: Saved without its last part */
 #define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3035u
+#define KEPT_KEY  0x4B4E3037u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -60,14 +60,17 @@ typedef struct {
 	uint8_t  new_after;                  /* hours */
 	uint16_t moved_by;                   /* 100 m */
 	uint8_t  own, line;                  /* OWN BEACON; BEACON VIEW: only a line */
-	uint8_t  bcn_time, msg_time;         /* which of BCN_S and MSG_S */
+	uint8_t  bcn_time, msg_time;         /* which of BCN_S and MSG_S, with TIME_10 */
 	uint8_t  calls, msgs;                /* how many there are of each */
 	char     call[PK_CALL];              /* "" not set */
 } Settings;
 static const char SYMBOL_07[7] = "[>-b;s";       /* 0.6 and 0.7 had these six and saved which */
 #define EVERY 5u
 static const uint8_t EVERY_MIN[EVERY] = { 0, 10, 15, 30, 60 };   /* BEACON; 0: only by key 1 */
-static const uint8_t BCN_S[3] = { 3, 5, 10 }, MSG_S[3] = { 10, 30, 0 };   /* 0: until a key */
+#define BCN_N 8u
+#define MSG_N 6u
+#define TIME_10 0x80u                    /* set with both since 0.10; until then they were places in 3, 5, 10 and 10, 30, 0 */
+static const uint8_t BCN_S[BCN_N] = { 2, 3, 5, 7, 10, 15, 20, 30 }, MSG_S[MSG_N] = { 5, 10, 15, 30, 60, 0 };   /* 0: until a key */
 
 #define TEXT_LEN  60u                    /* of a message typed here; APRS takes 67 */
 #define BEACON_LEN 43u                   /* of the text with a position: the APRS limit */
@@ -113,8 +116,11 @@ typedef struct {
 	uint32_t key, stamp;                 /* stamp: gAppsUptimeMs then; later than now means that the radio started again */
 	uint16_t sum, n;
 	uint32_t unsaved;
+	uint32_t saving;                     /* the mode ended by itself to be started again and save */
 	uint32_t mode_ms, mode_freq;         /* when it last stopped as a mode of the main screen, 0: never; and where it was */
 	uint32_t bcn_ms, bcn_sent;           /* when the last beacon went, if one did */
+	struct { uint32_t is, ms; } gone[4]; /* messages deleted here: what they were and when they came */
+	uint32_t gone_at;
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
 } Kept;
@@ -184,10 +190,19 @@ static uint32_t s_mode_freq, s_start_ms, s_change_ms, s_regs_ms;
 static uint8_t  s_silent;
 static bool     s_told;
 static uint32_t s_notice_ms;             /* the notices come once more some time after this; 0: they have, or need not */
+static uint8_t  s_note_s;                /* how long the note over a list stays */
+static uint32_t s_del_ms;                /* key 8 once on a message: once more deletes it; 0: not */
 static uint8_t  s_says;                  /* how many wait in say[], with the one that is on */
 static bool     s_saying;                /* say[0] is on, since s_say_ms */
 static uint32_t s_say_ms, s_quiet_ms;    /* nothing is said in the first SAY_WAIT ms after s_quiet_ms */
 enum { SAY_NOTICE = 3, SAY_NEWS = 8 };   /* seconds; news is a station or a message, and is cut to 3 when others wait */
+/* The system says DW PAUSED at once and would leave it for 8 s; that is the first of our notices, so it gets its 3 s from there.
+ * SAVED covers it where the mode was just chosen, so it is said again when that has gone. */
+static uint8_t  s_dw;                    /* 1: it is on and to be said again, 2: it is on, 0: not, or no longer */
+static uint32_t s_dw_ms;
+#define DW_AGAIN 1200u
+#define DW_END   3200u
+#define DW_TEXT  "DW PAUSED: " MODE_TEXT
 #define SAY_WAIT 1500u                   /* a change on the radio is followed by its own SAVED, for a second */
 static uint8_t  s_write_from, s_reply;   /* the view where the writing began; the quick reply marked */
 static uint8_t  s_acks, s_acked_at;
@@ -461,10 +476,14 @@ static void mark(int i)
 		memcpy(s_sel, s_list->s[i].p.call, sizeof s_sel);
 }
 
+static unsigned bcn_secs(void) { return BCN_S[s_set.bcn_time & ~TIME_10]; }
+static unsigned msg_secs(void) { return MSG_S[s_set.msg_time & ~TIME_10]; }
+
 static bool typing(void) { return (s_view >= V_FREQ && s_view <= V_RTEXT) || s_view == V_BYE; }   /* alerts wait */
 
 static void alert(uint8_t what)
 {
+	s_del_ms = 0;
 	s_alert = what;
 	s_al_ms = gAppsUptimeMs;
 	s_full = true;
@@ -578,6 +597,7 @@ static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t 
 	Msg *m = s_list->v.msgs;
 	unsigned last;
 
+	s_del_ms = 0;                            /* they move: key 8 has to be pressed twice again */
 	if (s_set.msgs < MESSAGES)
 		last = s_set.msgs++;
 	else
@@ -617,6 +637,19 @@ static void ack(const char *call, const char *no)
 	s_acks++;
 }
 
+static uint32_t what_is(const char *call, const char *no, const char *text)
+{
+	const char *part[3] = { call, no, text };
+	uint32_t h = 2166136261u;                /* FNV-1a */
+
+	for (unsigned i = 0; i < 3u; i++) {
+		for (const char *c = part[i]; *c; c++)
+			h = (h ^ (uint8_t)*c) * 16777619u;
+		h = (h ^ 1u) * 16777619u;
+	}
+	return h;
+}
+
 static void message(const char *from, const PkMessage *t)
 {
 	const Msg *m = s_list->v.msgs;
@@ -627,6 +660,9 @@ static void message(const char *from, const PkMessage *t)
 	for (unsigned i = 0; i < s_set.msgs; i++)
 		if (!(m[i].flags & (M_OLD | M_OUT)) && same(m[i].call, from) && same(m[i].no, t->no) && same(m[i].text, t->text)
 		    && now - m[i].ms < (t->no[0] ? 3600000u : 600000u))
+			return;
+	for (unsigned i = 0; i < 4u; i++)        /* nor does one deleted here come back that way */
+		if (s_list->gone[i].is == what_is(from, t->no, t->text) && now - s_list->gone[i].ms < (t->no[0] ? 3600000u : 600000u))
 			return;
 	(void)add_msg(from, t->text, t->no, 0);
 	if (s_mode) {                            /* opened, the app shows it as it does with any other */
@@ -664,11 +700,16 @@ static void show_alerts(void)
 	uint32_t on = gAppsUptimeMs - s_al_ms;
 	Msg *m = s_list->v.msgs;
 
-	if (s_alert == A_MSG && MSG_S[s_set.msg_time] && on >= MSG_S[s_set.msg_time] * 1000u)
+	if (s_del_ms && gAppsUptimeMs - s_del_ms >= 5000u) {
+		s_del_ms = 0;
+		s_dirty = true;
+	}
+
+	if (s_alert == A_MSG && msg_secs() && on >= msg_secs() * 1000u)
 		alert_end();                         /* nobody closed it: it stays NEW */
-	else if ((s_alert == A_BEACON || s_alert == A_OWN) && on >= BCN_S[s_set.bcn_time] * 1000u)
+	else if ((s_alert == A_BEACON || s_alert == A_OWN) && on >= bcn_secs() * 1000u)
 		alert_end();
-	if (s_note && gAppsUptimeMs - s_note_ms >= BCN_S[s_set.bcn_time] * 1000u) {
+	if (s_note && gAppsUptimeMs - s_note_ms >= s_note_s * 1000u) {
 		s_note = false;
 		s_dirty = true;
 	}
@@ -842,8 +883,8 @@ static void load(void)
 		v->set.mode = MODE_FLAT | MODE_FIX;
 		v->set.new_after = 12;
 		v->set.moved_by = 5;
-		v->set.bcn_time = 1;
-		v->set.msg_time = 2;
+		v->set.bcn_time = 2 | TIME_10;       /* 5 s */
+		v->set.msg_time = 5 | TIME_10;       /* HOLD */
 		if (st && st->load(SAVE_OLD, &old, sizeof old) == sizeof old && old.freq >= 13000000u && old.freq <= 17400000u) {
 			v->set.freq = old.freq;
 			v->set.lat = old.lat;
@@ -854,8 +895,12 @@ static void load(void)
 	}
 	v->set.mode %= MODES;
 	v->set.rule %= AL_RULES;
-	v->set.bcn_time %= 3u;
-	v->set.msg_time %= 3u;
+	if (!(v->set.bcn_time & TIME_10))
+		v->set.bcn_time = "\1\2\4"[v->set.bcn_time % 3u];
+	if (!(v->set.msg_time & TIME_10))
+		v->set.msg_time = "\1\3\5"[v->set.msg_time % 3u];
+	v->set.bcn_time = (uint8_t)((v->set.bcn_time & ~TIME_10) % BCN_N | TIME_10);
+	v->set.msg_time = (uint8_t)((v->set.msg_time & ~TIME_10) % MSG_N | TIME_10);
 	v->set.call[PK_CALL - 1u] = 0;
 	if (!v->tx.table) {
 		v->tx.symbol = (uint8_t)SYMBOL_07[v->tx.symbol % 6u];
@@ -1028,6 +1073,17 @@ static void say_tick(void)
 {
 	uint32_t now = gAppsUptimeMs;
 
+	if (s_dw) {
+		if (s_dw == 1u && now - s_dw_ms >= DW_AGAIN) {
+			APP_ModeSay(DW_TEXT, COLOR_WARN);
+			s_dw = 2;
+		}
+		if (now - s_dw_ms < DW_END)
+			return;                      /* the others wait for its end */
+		s_dw = 0;
+		if (!s_says)
+			APP_ModeSay("", COLOR_DIM);
+	}
 	if (s_saying && now - s_say_ms >= (s_says > 1u ? (unsigned)SAY_NOTICE : s_w->say[0].s) * 1000u) {
 		if (s_says == 1u && s_w->say[0].s == SAY_NOTICE)
 			APP_ModeSay("", COLOR_DIM);  /* the system would leave it for 8 s */
@@ -1053,6 +1109,7 @@ static void note(const char *t)              /* the first 20 characters */
 	memcpy(s_w->note, t, n);
 	s_w->note[n] = 0;
 	s_note = true;
+	s_note_s = 5;
 	s_note_ms = gAppsUptimeMs;
 	s_dirty = true;
 }
@@ -1077,6 +1134,7 @@ static void note_beacon(const Packet *p, unsigned why)
 		put(b, "--");
 	put_right(put_col(o, p->call, 9), b, 7);
 	note(t);
+	s_note_s = (uint8_t)bcn_secs();
 }
 
 static const char *title(void)               /* 14 characters with what stands at its right: the battery is there too */
@@ -1273,6 +1331,8 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 	return r;
 }
 
+static bool deleting(void) { return s_del_ms && gAppsUptimeMs - s_del_ms < 5000u; }
+
 static void draw_msg(void)
 {
 	const Msg *m = &s_list->v.msgs[s_msg];
@@ -1301,6 +1361,8 @@ static void draw_msg(void)
 		ink(1, COLOR_ACCENT);
 	}
 	(void)wrap(2, 8, m->text);
+	put(L(8), deleting() ? "8 AGAIN: DELETE IT" : "8 DELETE");
+	ink(8, deleting() ? COLOR_WARN : COLOR_DIM);
 	put(L(9), !(m->flags & M_OUT) ? "MENU REPLY EXIT BACK" : m->flags & (M_LOST | M_REJ) ? "MENU RESEND     EXIT" : "UP/DOWN    EXIT BACK");
 	ink(9, COLOR_DIM);
 }
@@ -1372,7 +1434,7 @@ static void draw_station(void)
 
 static void draw_alert(void)
 {
-	unsigned s = s_alert == A_MSG ? MSG_S[s_set.msg_time] : BCN_S[s_set.bcn_time], on = (gAppsUptimeMs - s_al_ms) / 1000u, n = 0;
+	unsigned s = s_alert == A_MSG ? msg_secs() : bcn_secs(), on = (gAppsUptimeMs - s_al_ms) / 1000u, n = 0;
 	const Msg *m = &s_list->v.msgs[s_al_msg];
 
 	if (s)
@@ -1469,10 +1531,10 @@ static void draw_setup(void)
 		put_n(b, s_set.calls);
 		setup_row(4, 4, "CALL LIST", b);
 		setup_row(5, 5, "BEACON VIEW", s_set.line ? "LINE" : "FULL");
-		put(put_n(b, BCN_S[s_set.bcn_time]), "S");
+		put(put_n(b, bcn_secs()), "S");
 		setup_row(6, 6, "BEACON TIME", b);
-		if (MSG_S[s_set.msg_time])
-			put(put_n(b, MSG_S[s_set.msg_time]), "S");
+		if (msg_secs())
+			put(put_n(b, msg_secs()), "S");
 		else
 			put(b, "HOLD");
 		setup_row(7, 7, "MSG TIME", b);
@@ -2088,6 +2150,7 @@ static void send_text(const char *to, const char *text)
 /* ------------------------------------------------------------------------------------------------ keys */
 static void go(uint8_t view)
 {
+	s_del_ms = 0;
 	s_view = view;
 	s_typed = 0;
 	s_bad = false;
@@ -2251,6 +2314,26 @@ static void drop_call(unsigned at)
 	changed();
 }
 
+static void drop_msg(unsigned at)
+{
+	Msg *m = s_list->v.msgs;
+
+	if (at >= s_set.msgs)
+		return;
+	if (!(m[at].flags & (M_OLD | M_OUT))) {
+		s_list->gone[s_list->gone_at % 4u].is = what_is(m[at].call, m[at].no, m[at].text);
+		s_list->gone[s_list->gone_at % 4u].ms = m[at].ms;
+		s_list->gone_at++;
+	}
+	s_set.msgs--;
+	for (unsigned i = at; i < s_set.msgs; i++)
+		m[i] = m[i + 1u];
+	memset(&m[s_set.msgs], 0, sizeof m[0]);
+	if (s_msg && s_msg >= s_set.msgs)
+		s_msg--;
+	changed();
+}
+
 static bool add_call(const char *call)
 {
 	int at = in_calls(call);
@@ -2405,8 +2488,8 @@ static void open_row(unsigned r)
 	case 13: s_set.own = !s_set.own; break;
 	case 14: go(V_CALLS); return;
 	case 15: s_set.line = !s_set.line; break;
-	case 16: s_set.bcn_time = (uint8_t)((s_set.bcn_time + 1u) % 3u); break;
-	case 17: s_set.msg_time = (uint8_t)((s_set.msg_time + 1u) % 3u); break;
+	case 16: s_set.bcn_time = (uint8_t)(((s_set.bcn_time & ~TIME_10) + 1u) % BCN_N | TIME_10); break;
+	case 17: s_set.msg_time = (uint8_t)(((s_set.msg_time & ~TIME_10) + 1u) % MSG_N | TIME_10); break;
 	case 20:
 		go(V_MODE);
 		s_sel_row = s_set.mode;
@@ -2650,6 +2733,16 @@ static AppsResult_t key(KEY_Code_t k)
 			return list_key(k, d);
 		break;
 	case V_MSG:
+		if (d == 8) {
+			if (deleting()) {
+				drop_msg(s_msg);
+				go(V_MSGS);
+				note("DELETED");
+			} else
+				s_del_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+			break;
+		}
+		s_del_ms = 0;
 		if (move) {
 			s_msg = step(k, s_msg, s_set.msgs);
 			read_msg(s_msg);
@@ -2844,7 +2937,7 @@ static void mode_notice(bool dw)
 	char t[22];
 
 	if (dw && dual_watch())
-		say("DW PAUSED: " MODE_TEXT, COLOR_WARN, SAY_NOTICE);   /* the system says it too, and SAVED goes over it */
+		say(DW_TEXT, COLOR_WARN, SAY_NOTICE);
 	if (gMonBt)
 		say("TURN BLUETOOTH OFF", COLOR_WARN, SAY_NOTICE);
 	if (s_mode_freq != s_set.freq) {
@@ -2876,6 +2969,7 @@ static void mode_tick(bool run)
 	 * scratch RAM back, and the system starts it again at once: enter() then saves. */
 	if (s_save && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
 		s_save_ms = now;
+		s_list->saving = 1;
 		(void)SCRATCH_Get(&len);             /* mode_end has run when this returns: nothing of ours is left to touch */
 	}
 }
@@ -2892,13 +2986,20 @@ static void mode_start(void)
 		save(true);
 	s_save_ms = gAppsUptimeMs - (again ? 0 : 30000u);
 	listen_start();
+	/* Back on this side, the system has just said DW PAUSED. A little while after the last time that may be so too, or it was only a
+	 * transmission: then it is not said again but ended in time. Another frequency alone brings none. */
+	if (!s_list->saving && (!on || again) && dual_watch()) {
+		s_dw = on ? 2 : 1;
+		s_dw_ms = gAppsUptimeMs;
+	}
 	if (!again) {
 		s_quiet_ms = gAppsUptimeMs;
-		mode_notice(!on);
+		mode_notice(false);
 		if (!on)
 			s_notice_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
 	} else
 		s_quiet_ms = gAppsUptimeMs - SAY_WAIT;
+	s_list->saving = 0;
 	if (!s_on)
 		mode_deaf();
 }
