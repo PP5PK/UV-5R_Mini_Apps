@@ -1,0 +1,20 @@
+{
+  "name": "APRS NG",
+  "title": "APRS NG",
+  "version": "0.1",
+  "author": "@PP5PK",
+  "category": "Digital",
+  "description": "APRS decoded from the receiver's audio inside the radio, with no wire to solder: a list of the stations heard, with distance, direction, speed and text. This version only receives. Turn BLUETOOTH off in the radio's menu for the best reception.",
+  "news": "First version, new function: receives packets and lists the stations. RX MODE compares four ways of receiving.",
+  "system": "1.0.29",
+  "sources": [
+    "aprs_ng.c",
+    "afsk_rx.c",
+    "ng_hdlc.c",
+    "ng_packet.c",
+    "afsk_rx.h",
+    "ng_hdlc.h",
+    "ng_packet.h"
+  ],
+  "needs": "SYS_Feature"
+}
