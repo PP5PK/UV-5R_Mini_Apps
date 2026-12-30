@@ -6,7 +6,8 @@
 
 #define SN_FRAME 140u
 #define SN_INFO  84u
-enum { SN_DIRECT, SN_WIDE1, SN_WIDE12, SN_PATHS };
+#define SN_HOPS  4u                      /* digipeaters in a path */
+#define SN_PATH  (SN_HOPS * 10u)         /* room for them, a comma between two, and the 0 */
 
 typedef struct {
 	const uint8_t *f;
@@ -14,8 +15,10 @@ typedef struct {
 	uint8_t  bit, ones, tail, high;      /* high: 1200 Hz on now, else 2200 */
 } Sender;
 
-/* With its FCS; 0 if from is no callsign or info is too long. */
-unsigned sn_frame(uint8_t f[SN_FRAME], const char *from, unsigned path, const char *info);
+/* A path as typed, with spaces or commas, to one as "WIDE1-1,WIDE2-1"; "" for none. 0: not a path, and out is "". */
+int      sn_path(char out[SN_PATH], const char *typed);
+/* With its FCS; 0 if from is no callsign or info is too long. path: from sn_path. */
+unsigned sn_frame(uint8_t f[SN_FRAME], const char *from, const char *path, const char *info);
 void     sn_start(Sender *s, const uint8_t *f, unsigned n, unsigned flags);
 int      sn_next(Sender *s);             /* the next 1/1200 s: 1 for 1200 Hz, 0 for 2200 Hz, -1 at the end */
 

@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.10 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 1.0 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -28,6 +28,8 @@ The speaker is silent while the app is open.
 | 4 | beacons: the station's alert, NORMAL, ALWAYS or NEVER | the same | row 4 |
 | 0 | setup | | |
 | 7 | level and counters | | row 7 |
+| 8 | twice: delete the one that is marked | the same | row 8 |
+| 9 | twice: delete all in the list | | |
 | A/B | help | | |
 | EXIT | close the app, see below | back | back |
 
@@ -43,8 +45,8 @@ numbers and `*` deletes.
 | | 3 LOCATOR | or the position as a grid locator of 6 or 8 characters: the middle of its square |
 | | 4 SYMBOL | any of the APRS symbols, see below |
 | | 5 TEXT | goes with your beacon, up to 43 characters |
-| | 6 BEACON | KEY 1: only by hand; or by itself every 10, 15, 30 or 60 minutes |
-| | 7 PATH | NONE, WIDE1-1, or WIDE1+2: WIDE1-1,WIDE2-1 |
+| | 6 BEACON | KEY 1: only by hand; or by itself every so many minutes: type 1 to 180, or 0 for KEY 1 |
+| | 7 PATH | NONE, WIDE1-1, or WIDE1-1,WIDE2-1 (WIDE1+2 in the setup); or type another one, see below |
 | | 8 REPLIES | the six quick replies, up to 17 characters each. Left empty, the first text comes back |
 | ALERTS | 1 BEACONS | which beacons give an alert: ALL, NEW, MOVED (new ones too) or OFF |
 | | 2 NEW AFTER | a station is new when it was not heard for this long: 1 to 99 hours, 12 at first |
@@ -60,6 +62,13 @@ numbers and `*` deletes.
 | | 4 TX DELAY | 200 to 600 ms of flags before the packet, 300 at first |
 | | 5 TX POWER | HIGH or LOW, whatever the main screen has |
 | | 6 LEVEL, COUNTERS | how well it receives |
+| | 7 BULLETINS | ON: bulletins go to the messages, see below |
+
+A station that does not move needs a beacon no more often than every 30 minutes; every few minutes is for one on the move. The channel is
+shared by all.
+
+A typed path has up to four digipeaters with a space or a comma between them, such as `PP5DIG-1 WIDE2-1`. In letters, key 0 is the space
+and key 1 the full stop, then the hyphen. Left empty it is NONE.
 
 SYMBOL opens the list of 144 symbols by name, with their codes. UP / DOWN step through it and 2 to 9 jump to a letter as on a telephone: 2
 goes to A, then B, then C. A code with `/` is of the primary table and one with `\` of the alternate one; those take an overlay, a digit or a
@@ -120,9 +129,15 @@ It waits while you type. Closed with a key, a message is READ; when its time run
 
 A message without its ACK when the app closes goes on when you open it again.
 
-The last 16 messages are kept with the radio off. Key 8 on an open message, twice, deletes it; one that still waits for its ACK is then not
-sent again. The stations are kept only while it is on: after that all are new again. A message
+The last 16 messages are kept with the radio off. The stations are kept only while it is on: after that all are new again. A message
 repeated by its sender within the hour is not listed twice.
+
+Key 8 deletes the message or station that is marked or open, and key 9 in a list all of them. Both ask to be pressed again within 5
+seconds. A deleted message does not come back when its sender repeats it, but still gets its ACK; one of yours that still waits for its
+ACK is not sent again. A deleted station comes back, as a new one, when it is heard again.
+
+Bulletins, messages to `BLN1` and the like, are for everybody. They are in the list as NEW, then BLN, with no alert and no ACK. A new text of the same
+bulletin takes the place of the one before, and the list has room for the last four.
 
 ## RX MODE
 

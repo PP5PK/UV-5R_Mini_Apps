@@ -17,7 +17,7 @@ static uint8_t *address(uint8_t *f, const char *call, unsigned c_bit, unsigned l
 	unsigned i, ssid = 0;
 
 	for (i = 0; i < 6u; i++)
-		*f++ = (uint8_t)((*call && *call != '-' ? *call++ : ' ') << 1);
+		*f++ = (uint8_t)((*call && *call != '-' && *call != ',' ? *call++ : ' ') << 1);
 	if (*call == '-')
 		while (*++call >= '0' && *call <= '9')
 			ssid = ssid * 10u + (unsigned)(*call - '0');
@@ -25,7 +25,49 @@ static uint8_t *address(uint8_t *f, const char *call, unsigned c_bit, unsigned l
 	return f;
 }
 
-unsigned sn_frame(uint8_t f[SN_FRAME], const char *from, unsigned path, const char *info)
+int sn_path(char out[SN_PATH], const char *typed)
+{
+	const char *t = typed;
+	char *o = out;
+	unsigned hops = 0;
+
+	for (;;) {
+		unsigned n = 0, ssid = 0, digits = 0;
+
+		while (*t == ' ' || *t == ',')
+			t++;
+		if (!*t)
+			break;
+		if (++hops > SN_HOPS)
+			goto wrong;
+		if (hops > 1u)
+			*o++ = ',';
+		for (; (*t >= 'A' && *t <= 'Z') || (*t >= '0' && *t <= '9'); n++) {
+			if (n == 6u)
+				goto wrong;
+			*o++ = *t++;
+		}
+		if (*t == '-') {
+			for (*o++ = *t++; *t >= '0' && *t <= '9'; digits++) {
+				if (digits == 2u)
+					goto wrong;
+				ssid = ssid * 10u + (unsigned)(*t - '0');
+				*o++ = *t++;
+			}
+			if (!digits || ssid > 15u)
+				goto wrong;
+		}
+		if (n < 2u || (*t && *t != ' ' && *t != ','))
+			goto wrong;
+	}
+	*o = 0;
+	return 1;
+wrong:
+	out[0] = 0;
+	return 0;
+}
+
+unsigned sn_frame(uint8_t f[SN_FRAME], const char *from, const char *path, const char *info)
 {
 	uint8_t *o = f;
 	unsigned n = 0, sum;
@@ -35,11 +77,15 @@ unsigned sn_frame(uint8_t f[SN_FRAME], const char *from, unsigned path, const ch
 	if (!from[0] || !n || n >= SN_INFO)
 		return 0;
 	o = address(o, "APZNG", 1u, 0);          /* APZ: programs without an identifier of their own */
-	o = address(o, from, 0, path == SN_DIRECT);
-	if (path != SN_DIRECT)
-		o = address(o, "WIDE1-1", 0, path == SN_WIDE1);
-	if (path == SN_WIDE12)
-		o = address(o, "WIDE2-1", 0, 1u);
+	o = address(o, from, 0, !path[0]);
+	for (n = 0; *path && n < SN_HOPS; n++) {
+		const char *next = path;
+
+		while (*next && *next != ',')
+			next++;
+		o = address(o, path, 0, !*next || n == SN_HOPS - 1u);
+		path = *next ? next + 1 : next;
+	}
 	*o++ = 0x03;
 	*o++ = 0xF0;
 	while (*info)

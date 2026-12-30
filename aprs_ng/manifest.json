@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "0.10",
+  "version": "1.0",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: delete a message with key 8, and more choices for how long beacons and messages stay on the screen. Correction: on the main screen DW PAUSED stays 3 seconds, as the other notices",
+  "news": "First full version. New since 0.10: delete in both lists, one with key 8 or all with key 9; a beacon every 1 to 180 minutes; a path of your own; bulletins in the messages. Correction: key 2 in the call list could damage a name of 9 characters",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",

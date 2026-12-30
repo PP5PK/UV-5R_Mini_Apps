@@ -23,7 +23,7 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "0.10"
+#define APP_VERSION "1.0"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -38,10 +38,11 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define STATIONS  24u
 #define MESSAGES  16u
 #define CALLS     20u
-#define SAVE_KEY  0x474E3033u            /* "30NG": the layout of Saved */
-#define SAVE_05   0x474E3032u            /* 0.5: Saved without its last part */
+#define SAVE_KEY  0x474E3034u            /* "40NG": the layout of Saved */
+#define SAVE_06   0x474E3033u            /* 0.6 to 0.10: Saved without more */
+#define SAVE_05   0x474E3032u            /* 0.5: Saved without tx and more */
 #define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3037u
+#define KEPT_KEY  0x4B4E3038u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -65,8 +66,8 @@ typedef struct {
 	char     call[PK_CALL];              /* "" not set */
 } Settings;
 static const char SYMBOL_07[7] = "[>-b;s";       /* 0.6 and 0.7 had these six and saved which */
-#define EVERY 5u
-static const uint8_t EVERY_MIN[EVERY] = { 0, 10, 15, 30, 60 };   /* BEACON; 0: only by key 1 */
+static const uint8_t EVERY_06[5] = { 0, 10, 15, 30, 60 };   /* 0.6 to 0.10 had these and saved which */
+#define EVERY_MAX 180u                   /* minutes */
 #define BCN_N 8u
 #define MSG_N 6u
 #define TIME_10 0x80u                    /* set with both since 0.10; until then they were places in 3, 5, 10 and 10, 30, 0 */
@@ -78,7 +79,7 @@ static const uint8_t BCN_S[BCN_N] = { 2, 3, 5, 7, 10, 15, 20, 30 }, MSG_S[MSG_N]
 #define REPLY_LEN 17u
 
 /* M_OLD: from before the radio was turned on, ms says nothing. M_OUT: sent by us, and M_ACKED, M_LOST or M_REJ how that ended */
-enum { M_READ = 1, M_SHOWN = 2, M_OLD = 4, M_OUT = 8, M_ACKED = 16, M_LOST = 32, M_REJ = 64, M_ENDED = 112 };
+enum { M_READ = 1, M_SHOWN = 2, M_OLD = 4, M_OUT = 8, M_ACKED = 16, M_LOST = 32, M_REJ = 64, M_ENDED = 112, M_BLN = 128 };   /* M_BLN: a bulletin, no is which */
 typedef struct {
 	uint32_t ms;
 	char     call[PK_CALL], no[6], text[68];   /* who sent it, or who it is for */
@@ -95,11 +96,17 @@ typedef struct {                         /* what the flash keeps */
 	struct {
 		uint16_t no;                 /* of the last message sent */
 		uint16_t delay;              /* TX DELAY, ms */
-		uint8_t  symbol, path, every, retry, low, table;   /* symbol: its code. table: / or \, or an overlay */
+		uint8_t  symbol, path, every_06, retry, low, table;   /* symbol: its code. table: / or \, or an overlay */
 		char     text[BEACON_LEN + 1u];
 		char     reply[REPLIES][REPLY_LEN + 1u];
 	} tx;
+	struct {
+		uint32_t every;              /* BEACON: minutes; 0: only by key 1 */
+		char     path[SN_PATH];      /* the one typed */
+		uint8_t  no_bln, spare[3];
+	} more;
 } Saved;
+_Static_assert(offsetof(Saved, more) == 1892u, "as 0.6 to 0.10 saved it");
 _Static_assert(sizeof(Saved) <= 4076u, "one record of the system's store");
 
 typedef struct {
@@ -119,7 +126,7 @@ typedef struct {
 	uint32_t saving;                     /* the mode ended by itself to be started again and save */
 	uint32_t mode_ms, mode_freq;         /* when it last stopped as a mode of the main screen, 0: never; and where it was */
 	uint32_t bcn_ms, bcn_sent;           /* when the last beacon went, if one did */
-	struct { uint32_t is, ms; } gone[4]; /* messages deleted here: what they were and when they came */
+	struct { uint32_t is, ms; } gone[MESSAGES]; /* messages deleted here: what they were and when they came */
 	uint32_t gone_at;
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
@@ -150,8 +157,9 @@ typedef struct {
 	} say[6];                            /* as a mode: what the main screen's last line shows, one after the other */
 } Work;
 
-enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
-	V_TEXT, V_BTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_BT, V_BYE };
+enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_EVERY, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
+	V_TEXT, V_BTEXT, V_PTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_PATH, V_BT, V_BYE };
+enum { P_NONE, P_WIDE1, P_WIDE12, P_TYPED, PATHS };
 #define BYE_MS 10000u                    /* then what is marked happens */
 enum { NO_ALERT, A_BEACON, A_OWN, A_MSG };
 
@@ -159,6 +167,7 @@ static Work *s_w;
 static Kept *s_list;
 #define s_set (s_list->v.set)
 #define s_tx (s_list->v.tx)
+#define s_more (s_list->v.more)
 static volatile uint32_t s_in, s_over;   /* blocks put in; blocks that found no room */
 static volatile uint32_t s_out;
 static int16_t  s_last_x;
@@ -191,7 +200,8 @@ static uint8_t  s_silent;
 static bool     s_told;
 static uint32_t s_notice_ms;             /* the notices come once more some time after this; 0: they have, or need not */
 static uint8_t  s_note_s;                /* how long the note over a list stays */
-static uint32_t s_del_ms;                /* key 8 once on a message: once more deletes it; 0: not */
+static uint32_t s_del_ms;                /* key 8 or 9 once: once more deletes; 0: not */
+static uint8_t  s_del_key, s_path;       /* s_path: the row marked in V_PATH */
 static uint8_t  s_says;                  /* how many wait in say[], with the one that is on */
 static bool     s_saying;                /* say[0] is on, since s_say_ms */
 static uint32_t s_say_ms, s_quiet_ms;    /* nothing is said in the first SAY_WAIT ms after s_quiet_ms */
@@ -455,6 +465,15 @@ static bool same(const char *a, const char *b)
 	return false;
 }
 
+static unsigned length(const char *t)
+{
+	unsigned n = 0;
+
+	while (t[n])
+		n++;
+	return n;
+}
+
 static int find(const char *call)
 {
 	for (unsigned i = 0; i < s_list->n; i++)
@@ -476,6 +495,9 @@ static void mark(int i)
 		memcpy(s_sel, s_list->s[i].p.call, sizeof s_sel);
 }
 
+static bool deleting(void) { return s_del_ms && gAppsUptimeMs - s_del_ms < 5000u; }
+static void drop_msg(unsigned at, bool keep_out);
+static void go(uint8_t view);
 static unsigned bcn_secs(void) { return BCN_S[s_set.bcn_time & ~TIME_10]; }
 static unsigned msg_secs(void) { return MSG_S[s_set.msg_time & ~TIME_10]; }
 
@@ -661,7 +683,7 @@ static void message(const char *from, const PkMessage *t)
 		if (!(m[i].flags & (M_OLD | M_OUT)) && same(m[i].call, from) && same(m[i].no, t->no) && same(m[i].text, t->text)
 		    && now - m[i].ms < (t->no[0] ? 3600000u : 600000u))
 			return;
-	for (unsigned i = 0; i < 4u; i++)        /* nor does one deleted here come back that way */
+	for (unsigned i = 0; i < MESSAGES; i++)  /* nor does one deleted here come back that way */
 		if (s_list->gone[i].is == what_is(from, t->no, t->text) && now - s_list->gone[i].ms < (t->no[0] ? 3600000u : 600000u))
 			return;
 	(void)add_msg(from, t->text, t->no, 0);
@@ -672,6 +694,47 @@ static void message(const char *from, const PkMessage *t)
 		note(b);
 		APP_Notify();                        /* and the envelope in the top bar until then */
 	}
+}
+
+/* A bulletin is for everybody, wants no ACK, and is repeated for hours: it gives no alert, and a new text takes the place of the
+ * one before. */
+#define BULLETINS 4u                     /* so that they leave room for the messages */
+
+static void bulletin(const char *from, const char *to, const char *text)
+{
+	Msg *m = s_list->v.msgs;
+	unsigned n = 0, last = 0;
+	int old = -1;
+	char no[6];
+
+	memset(no, 0, sizeof no);
+	for (unsigned i = 0; i < sizeof no - 1u && to[3u + i]; i++)
+		no[i] = to[3u + i];                  /* BLN1: 1, BLN1WX: 1WX */
+	for (unsigned i = 0; i < MESSAGES; i++)
+		if (s_list->gone[i].is == what_is(from, no, text))
+			return;
+	for (unsigned i = 0; i < s_set.msgs; i++) {
+		if (!(m[i].flags & M_BLN))
+			continue;
+		n++;
+		last = i;
+		if (same(m[i].call, from) && same(m[i].no, no))
+			old = (int)i;
+	}
+	if (old >= 0 && same(m[old].text, text)) {
+		m[old].ms = gAppsUptimeMs;           /* not worth a writing to the flash */
+		m[old].flags &= (uint8_t)~M_OLD;
+		seal();
+		return;
+	}
+	if (old < 0 && n >= BULLETINS)
+		old = (int)last;
+	if (old >= 0) {
+		if (s_msg == old && (s_view == V_MSG || s_view == V_REPLY))
+			go(V_MSGS);
+		drop_msg((unsigned)old, false);
+	}
+	(void)add_msg(from, text, no, M_BLN | M_SHOWN);
 }
 
 /* ack: ACK or REJ for the one with this number, which may have a } after it */
@@ -754,7 +817,9 @@ static void frame(const uint8_t *b, unsigned n, bool mended)
 				answered(p.call, m.no, m.reply == 1u);
 			else
 				message(p.call, &m);
-		}
+		} else if (p.kind == PK_MESSAGE && !m.reply && !s_more.no_bln && p.to[0] == 'B' && p.to[1] == 'L' && p.to[2] == 'N' && p.to[3]
+			   && m.text[0] && !same(p.call, s_set.call))
+			bulletin(p.call, p.to, m.text);
 	}
 	s_dirty = true;
 }
@@ -857,10 +922,11 @@ static const char REPLY_FIRST[REPLIES][REPLY_LEN + 1u] = { "OK", "QSL", "73", "O
 static void tx_first(Saved *v)               /* as it is before anybody chose something */
 {
 	memset(&v->tx, 0, sizeof v->tx);
+	memset(&v->more, 0, sizeof v->more);
 	v->tx.delay = 300;
 	v->tx.table = '/';
 	v->tx.symbol = '[';
-	v->tx.path = SN_WIDE12;
+	v->tx.path = P_WIDE12;
 	v->tx.retry = 3;
 	memcpy(v->tx.reply, REPLY_FIRST, sizeof REPLY_FIRST);
 }
@@ -873,7 +939,9 @@ static void load(void)
 
 	if (!st || st->load(SAVE_KEY, v, sizeof *v) != sizeof *v) {
 		tx_first(v);
-		if (st && st->load(SAVE_05, v, offsetof(Saved, tx)) != offsetof(Saved, tx))
+		if (st && st->load(SAVE_06, v, offsetof(Saved, more)) == offsetof(Saved, more))
+			v->more.every = EVERY_06[v->tx.every_06 % 5u];
+		else if (st && st->load(SAVE_05, v, offsetof(Saved, tx)) != offsetof(Saved, tx))
 			v->set.freq = 0;
 	}
 	if (!st || v->set.freq < 13000000u || v->set.freq > 17400000u || v->set.calls > CALLS || v->set.msgs > MESSAGES) {
@@ -906,10 +974,19 @@ static void load(void)
 		v->tx.symbol = (uint8_t)SYMBOL_07[v->tx.symbol % 6u];
 		v->tx.table = '/';
 	}
-	v->tx.path %= SN_PATHS;
-	v->tx.every %= EVERY;
+	v->tx.path %= PATHS;
+	v->more.path[SN_PATH - 1u] = 0;
+	{
+		char p[SN_PATH];
+
+		if (!sn_path(p, v->more.path) || (v->tx.path == P_TYPED && !p[0]))
+			v->tx.path = P_WIDE12;
+	}
+	v->more.every = v->more.every > EVERY_MAX ? 0 : v->more.every;
 	v->tx.retry = v->tx.retry > 5u ? 3u : v->tx.retry;
 	v->tx.delay = v->tx.delay < 100u || v->tx.delay > 1000u ? 300u : v->tx.delay;
+	for (unsigned i = 0; i < CALLS; i++)     /* until 0.10 a * could take the place of the 0 */
+		v->calls[i].call[PK_CALL - 1u] = 0;
 	for (unsigned i = 0; i < v->set.msgs; i++) {
 		v->msgs[i].flags |= M_OLD;
 		if ((v->msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT)
@@ -1106,6 +1183,7 @@ static void note(const char *t)              /* the first 20 characters */
 	}
 	while (n < 20u && t[n])
 		n++;
+	s_del_ms = 0;                            /* where it asks for the second press stands something else now */
 	memcpy(s_w->note, t, n);
 	s_w->note[n] = 0;
 	s_note = true;
@@ -1156,6 +1234,9 @@ static const char *title(void)               /* 14 characters with what stands a
 	case V_LON:     return "LONGITUDE";
 	case V_HOURS:   return "NEW AFTER";
 	case V_KM:      return "MOVED BY";
+	case V_EVERY:   return "BEACON EVERY";
+	case V_PATH:
+	case V_PTEXT:   return "PATH";
 	case V_CALL:    return "MY CALLSIGN";
 	case V_GRID:    return "LOCATOR";
 	case V_ADD:     return "ADD CALL";
@@ -1213,7 +1294,7 @@ static void draw_foot(const char *keys)
 	} else if (!s_set.has_pos && s_list->n && s_view == V_LIST) {
 		put(L(7), "SET POSITION: KEY 0");
 		ink(7, COLOR_WARN);
-	} else if (s_tx.every && s_view == V_LIST) {
+	} else if (s_more.every && s_view == V_LIST) {
 		if (!can_beacon())
 			put(L(7), s_set.call[0] ? "BEACON: NO POSITION" : "BEACON: NO CALLSIGN");
 		else
@@ -1222,7 +1303,7 @@ static void draw_foot(const char *keys)
 	}
 	say_state(8);
 	put(L(9), s_note ? s_w->note : keys);
-	ink(9, s_note ? COLOR_ACCENT : COLOR_DIM);
+	ink(9, s_note ? deleting() ? COLOR_WARN : COLOR_ACCENT : COLOR_DIM);
 }
 
 static uint8_t scrolled(uint8_t top, unsigned sel, unsigned rows)
@@ -1264,7 +1345,7 @@ static const char *msg_state(const Msg *m)
 {
 	if (m->flags & M_OUT)
 		return m->flags & M_ACKED ? "ACKED" : m->flags & M_REJ ? "REJ" : m->flags & M_LOST ? "NOACK" : m->tries ? "SENT" : "WAIT";
-	return m->flags & M_READ ? "READ" : "NEW";
+	return !(m->flags & M_READ) ? "NEW" : m->flags & M_BLN ? "BLN" : "READ";
 }
 
 static void draw_msgs(void)
@@ -1331,8 +1412,6 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 	return r;
 }
 
-static bool deleting(void) { return s_del_ms && gAppsUptimeMs - s_del_ms < 5000u; }
-
 static void draw_msg(void)
 {
 	const Msg *m = &s_list->v.msgs[s_msg];
@@ -1358,6 +1437,10 @@ static void draw_msg(void)
 			o = put_n(put(L(1), "SENT "), m->tries);
 			put(o, m->flags & M_LOST ? ", NO ACK" : ", WAITING ACK");
 		}
+		ink(1, COLOR_ACCENT);
+	}
+	if (m->flags & M_BLN) {
+		put(put(L(1), "BULLETIN "), m->no);
 		ink(1, COLOR_ACCENT);
 	}
 	(void)wrap(2, 8, m->text);
@@ -1428,8 +1511,8 @@ static void draw_station(void)
 	put_age(L(-1), s->ms);
 	draw_packet(&s->p, 0, true);
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
-	put(L(9), what == AL_ALWAYS ? "2 WRITE     4 ALWAYS" : what == AL_NEVER ? "2 WRITE      4 NEVER" : "2 WRITE     4 NORMAL");
-	ink(9, COLOR_DIM);
+	put(L(9), deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE     4 ALWAYS" : what == AL_NEVER ? "2 WRITE      4 NEVER" : "2 WRITE     4 NORMAL");
+	ink(9, deleting() ? COLOR_WARN : COLOR_DIM);
 }
 
 static void draw_alert(void)
@@ -1464,8 +1547,9 @@ static void draw_alert(void)
 	ink(9, COLOR_DIM);
 }
 
-static const uint8_t PAGE_ROWS[3] = { 8, 8, 6 };
-static const char PATH_NAME[SN_PATHS][8] = { "NONE", "WIDE1-1", "WIDE1+2" };
+static const uint8_t PAGE_ROWS[3] = { 8, 8, 7 };
+static const char PATH_NAME[P_TYPED][8] = { "NONE", "WIDE1-1", "WIDE1+2" };
+static const char PATH_OF[P_TYPED][16] = { "", "WIDE1-1", "WIDE1-1,WIDE2-1" };
 static const char *const RULE_NAME[AL_RULES] = { "ALL", "NEW", "MOVED", "OFF" };
 
 /* >1 LABEL      VALUE */
@@ -1513,12 +1597,12 @@ static void draw_setup(void)
 		memcpy(b, s_tx.text, 12);
 		b[12] = 0;
 		setup_row(5, 4, "TEXT", b[0] ? b : "NONE");
-		if (s_tx.every)
-			put(put_n(b, EVERY_MIN[s_tx.every]), " MIN");
+		if (s_more.every)
+			put(put_n(b, s_more.every), " MIN");
 		else
 			put(b, "KEY 1");
 		setup_row(6, 5, "BEACON", b);
-		setup_row(7, 6, "PATH", PATH_NAME[s_tx.path]);
+		setup_row(7, 6, "PATH", s_tx.path != P_TYPED ? PATH_NAME[s_tx.path] : length(s_more.path) > 12u ? "TYPED" : s_more.path);
 		setup_row(8, 7, "REPLIES", "");
 	} else if (s_page == 1u) {
 		setup_row(0, 0, "BEACONS", RULE_NAME[s_set.rule]);
@@ -1556,6 +1640,7 @@ static void draw_setup(void)
 		setup_row(3, 3, "TX DELAY", b);
 		setup_row(4, 4, "TX POWER", s_tx.low ? "LOW" : "HIGH");
 		setup_row(5, 5, "LEVEL, COUNTERS", "");
+		setup_row(6, 6, "BULLETINS", s_more.no_bln ? "OFF" : "ON");
 	}
 	if (s_page == 2u) {
 		put(put(L(8), "APRS NG "), APP_VERSION);
@@ -1616,6 +1701,11 @@ static void draw_text(void)
 			L(r)[n] = 0;
 			ink((int)r, COLOR_ACCENT);
 		}
+		if (s_view == V_PTEXT) {
+			put(L(3), s_bad ? "NOT A PATH: 1 TO 4" : "AS WIDE1-1 WIDE2-1");
+			ink(3, s_bad ? COLOR_WARN : COLOR_TEXT);
+			put(L(4), "KEY 0: A SPACE");
+		}
 		put_n(put(put_n(L(5), t->len), " OF "), t->max);
 		ink(5, COLOR_DIM);
 	}
@@ -1651,15 +1741,35 @@ static void draw_number(void)
 		o = put(put_n(o, v / 10u), ".");
 		put(put_n(o, v % 10u), " KM");
 	} else
-		put(put_n(o, v), " HOURS");
+		put(put_n(o, v), s_view == V_EVERY ? " MINUTES" : " HOURS");
 	ink(2, COLOR_ACCENT);
-	put(L(4), s_view == V_KM ? "0.1 TO 99.9" : "1 TO 99");
+	put(L(4), s_view == V_KM ? "0.1 TO 99.9" : s_view == V_EVERY ? "1 TO 180" : "1 TO 99");
+	if (s_view == V_EVERY)
+		put(L(5), "0: ONLY BY KEY 1");
 	if (s_bad)
 		ink(4, COLOR_WARN);
 	if (s_view == V_KM)
 		put(L(5), "5 IS 0.5, 12 IS 1.2");
 	put(L(7), "* DELETES");
 	put(L(9), "MENU OK    EXIT BACK");
+	ink(9, COLOR_DIM);
+}
+
+static void draw_path(void)
+{
+	static const char *const T[PATHS] = { "NONE", "WIDE1-1", "WIDE1-1,WIDE2-1", "TYPE ANOTHER ONE" };
+
+	put_n(put(L(-1), "NOW "), s_tx.path + 1u);
+	for (unsigned i = 0; i < PATHS; i++) {
+		put(put(put_n(put(L(i), i == s_path ? ">" : " "), i + 1u), " "), T[i]);
+		ink((int)i, i == s_path ? COLOR_RX : COLOR_TEXT);
+	}
+	for (unsigned i = 0, n = length(s_more.path); i < n; i += 20u) {
+		memcpy(L(5u + i / 20u), s_more.path + i, n - i < 20u ? n - i : 20u);
+		L(5u + i / 20u)[n - i < 20u ? n - i : 20u] = 0;
+		ink((int)(5u + i / 20u), COLOR_INFO);
+	}
+	put(L(9), "MENU USE   EXIT BACK");
 	ink(9, COLOR_DIM);
 }
 
@@ -1766,7 +1876,7 @@ static void draw_level(void)
 static void draw_help(void)
 {
 	static const char *const T[] = { "UP/DOWN  PICK", "MENU     OPEN", "*        MESSAGES", "1        MY BEACON",
-		"2 WRITE TO THE ONE", "3 WRITE TO ANOTHER", "4 ALERT  7 LEVEL", "0 SETUP  EXIT CLOSE", "THE SPEAKER IS OFF", "EXIT BACK" };
+		"2 WRITE 3 TO ANOTHER", "4 ALERT  7 LEVEL", "8 DELETE 9 ALL", "0 SETUP  EXIT CLOSE", "THE SPEAKER IS OFF", "EXIT BACK" };
 
 	for (unsigned r = 0; r < sizeof T / sizeof T[0]; r++)
 		put(L(r), T[r]);
@@ -1883,7 +1993,9 @@ static void compose(void)
 	case V_MSGS:    draw_msgs(); break;
 	case V_MSG:     draw_msg(); break;
 	case V_HOURS:
-	case V_KM:      draw_number(); break;
+	case V_KM:
+	case V_EVERY:   draw_number(); break;
+	case V_PATH:    draw_path(); break;
 	case V_CALL:
 	case V_GRID:
 	case V_ADD:
@@ -1891,6 +2003,7 @@ static void compose(void)
 	case V_TO:
 	case V_TEXT:
 	case V_BTEXT:
+	case V_PTEXT:
 	case V_RTEXT:   draw_text(); break;
 	case V_SYMBOL:  draw_symbols(); break;
 	case V_BT:      draw_bt(); break;
@@ -1978,7 +2091,7 @@ static bool send_tones(const uint8_t *f, unsigned n)
 static bool transmit(const char *info)
 {
 	uint8_t f[SN_FRAME];
-	unsigned n = sn_frame(f, s_set.call, s_tx.path, info);
+	unsigned n = sn_frame(f, s_set.call, s_tx.path == P_TYPED ? s_more.path : PATH_OF[s_tx.path], info);
 	Vfo_t was = gVfo;
 	const char *why;
 	bool ok = false;
@@ -2051,7 +2164,7 @@ static bool can_beacon(void) { return s_set.call[0] && s_set.has_pos; }
 
 static uint32_t beacon_in(void)              /* ms until the next automatic one */
 {
-	uint32_t every = EVERY_MIN[s_tx.every] * 60000u, gone = gAppsUptimeMs - s_list->bcn_ms;
+	uint32_t every = s_more.every * 60000u, gone = gAppsUptimeMs - s_list->bcn_ms;
 
 	return !s_list->bcn_sent || gone >= every ? 0 : every - gone;
 }
@@ -2103,7 +2216,7 @@ static void sending(void)
 		} else if (!m)
 			m = c;
 	}
-	auto_bcn = s_tx.every && can_beacon() && !beacon_in();
+	auto_bcn = s_more.every && can_beacon() && !beacon_in();
 	if (channel_busy() || (!s_acks && !m && !s_bcn_now && !auto_bcn))
 		return;
 	/* The keys are not read while it sends. */
@@ -2232,7 +2345,7 @@ static void type_text(uint8_t view, const char *now)
 	go(view);
 	memset(s_w->ty, 0, sizeof s_w->ty);
 	put(s_w->ty, now);
-	TEXT_Start(&s_w->te, s_w->ty, view == V_GRID ? 8u : view == V_OVER ? 1u : view == V_TEXT ? TEXT_LEN : view == V_BTEXT ? BEACON_LEN : view == V_RTEXT ?
+	TEXT_Start(&s_w->te, s_w->ty, view == V_GRID ? 8u : view == V_OVER ? 1u : view == V_TEXT ? TEXT_LEN : view == V_BTEXT ? BEACON_LEN : view == V_PTEXT ? SN_PATH - 1u : view == V_RTEXT ?
 		   REPLY_LEN : PK_CALL - 1u, view <= V_TO ? TEXT_CALL : TEXT_FREE);
 }
 
@@ -2257,7 +2370,7 @@ static void write_to(const char *call)
 
 static void number_key(KEY_Code_t k, int d)
 {
-	unsigned all = s_view == V_KM ? 3u : 2u;
+	unsigned all = s_view == V_HOURS ? 2u : 3u;
 	uint32_t v = 0;
 
 	if (d >= 0) {
@@ -2272,25 +2385,18 @@ static void number_key(KEY_Code_t k, int d)
 	else if (k == KEY_ACT_MENU) {
 		for (unsigned i = 0; i < s_typed; i++)
 			v = v * 10u + (uint32_t)(s_type[i] - '0');
-		s_bad = !v;
-		if (!v)
+		s_bad = s_view == V_EVERY ? v > EVERY_MAX : !v;
+		if (s_bad)
 			return;
 		if (s_view == V_KM)
 			s_set.moved_by = (uint16_t)v;
+		else if (s_view == V_EVERY)
+			s_more.every = v;
 		else
 			s_set.new_after = (uint8_t)v;
 		changed();
 		go(V_SETUP);
 	}
-}
-
-static unsigned length(const char *t)
-{
-	unsigned n = 0;
-
-	while (t[n])
-		n++;
-	return n;
 }
 
 static int in_calls(const char *call)
@@ -2314,24 +2420,73 @@ static void drop_call(unsigned at)
 	changed();
 }
 
-static void drop_msg(unsigned at)
+/* keep_out: if its sender repeats it, it does not come back */
+static void drop_msg(unsigned at, bool keep_out)
 {
 	Msg *m = s_list->v.msgs;
 
 	if (at >= s_set.msgs)
 		return;
-	if (!(m[at].flags & (M_OLD | M_OUT))) {
-		s_list->gone[s_list->gone_at % 4u].is = what_is(m[at].call, m[at].no, m[at].text);
-		s_list->gone[s_list->gone_at % 4u].ms = m[at].ms;
+	if (keep_out && (m[at].flags & M_BLN || !(m[at].flags & (M_OLD | M_OUT)))) {
+		s_list->gone[s_list->gone_at % MESSAGES].is = what_is(m[at].call, m[at].no, m[at].text);
+		s_list->gone[s_list->gone_at % MESSAGES].ms = m[at].ms;
 		s_list->gone_at++;
 	}
 	s_set.msgs--;
 	for (unsigned i = at; i < s_set.msgs; i++)
 		m[i] = m[i + 1u];
 	memset(&m[s_set.msgs], 0, sizeof m[0]);
-	if (s_msg && s_msg >= s_set.msgs)
+	if (s_msg && (s_msg > at || s_msg >= s_set.msgs))
 		s_msg--;
+	if (s_al_msg > at)
+		s_al_msg--;
 	changed();
+}
+
+static void drop_station(int at)             /* heard again, it is a new one */
+{
+	Station *s = s_list->s;
+
+	if (at < 0 || at >= (int)s_list->n)
+		return;
+	s_list->n--;
+	for (unsigned i = (unsigned)at; i < s_list->n; i++)
+		s[i] = s[i + 1u];
+	memset(&s[s_list->n], 0, sizeof s[0]);
+	s_sel[0] = 0;
+	mark(at < (int)s_list->n ? at : (int)s_list->n - 1);
+	seal();
+	s_dirty = true;
+}
+
+/* 8 the one that is marked, 9 all of them; each only when pressed twice */
+static void delete_key(int d)
+{
+	bool st = s_view == V_LIST || s_view == V_STATION, one = d == 8;
+
+	if (!(st ? s_list->n : s_set.msgs) || (!one && s_view != V_LIST && s_view != V_MSGS))
+		return;
+	if (!deleting() || s_del_key != d) {
+		if (st)
+			mark(marked());              /* one heard now does not take its place */
+		note(one ? "8 AGAIN: DELETE IT" : st ? "9 AGAIN: ALL BEACONS" : "9 AGAIN: ALL MSGS");
+		s_del_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+		s_del_key = (uint8_t)d;
+		return;
+	}
+	if (one && st)
+		drop_station(marked());
+	else if (one)
+		drop_msg(s_msg, true);
+	else if (st)
+		while (s_list->n)
+			drop_station((int)s_list->n - 1);
+	else
+		while (s_set.msgs)
+			drop_msg(s_set.msgs - 1u, true);
+	if (s_view == V_STATION || s_view == V_MSG)
+		go(st ? V_LIST : V_MSGS);
+	note(one ? "DELETED" : "ALL DELETED");
 }
 
 static bool add_call(const char *call)
@@ -2377,6 +2532,8 @@ static void any_ssid(void)                   /* PP5ABC-7 or PP5ABC to PP5ABC* an
 		return;
 	while (c[n] && c[n] != '-' && c[n] != '*')
 		n++;
+	if (n >= PK_CALL - 1u)                   /* the name of an object, with no room for a * */
+		return;
 	memset(t, 0, sizeof t);
 	memcpy(t, c, n);
 	if (c[n] != '*')
@@ -2394,7 +2551,7 @@ static void text_key(KEY_Code_t k)
 	char *t = s_w->ty;
 	int32_t lat, lon;
 	uint8_t back = s_view == V_ADD ? V_CALLS : s_view == V_RTEXT ? V_REPLIES : s_view == V_TO ? s_write_from : s_view == V_TEXT ? V_REPLY :
-		       s_view == V_OVER ? V_SYMBOL : V_SETUP;
+		       s_view == V_OVER ? V_SYMBOL : s_view == V_PTEXT ? V_PATH : V_SETUP;
 	unsigned n;
 
 	s_bad = false;
@@ -2422,6 +2579,18 @@ static void text_key(KEY_Code_t k)
 		s_overlay = t[0];
 		go(back);
 		return;                              /* saved with the symbol */
+	} else if (s_view == V_PTEXT) {
+		char p[SN_PATH];
+
+		if (!sn_path(p, t)) {
+			s_bad = true;
+			TEXT_Start(&s_w->te, t, s_w->te.max, (TextKind_t)s_w->te.kind);
+			return;
+		}
+		memset(s_more.path, 0, sizeof s_more.path);
+		put(s_more.path, p);
+		s_tx.path = p[0] ? P_TYPED : P_NONE;
+		back = V_SETUP;
 	} else if (s_view == V_BTEXT)
 		put(s_tx.text, t);
 	else if (s_view == V_RTEXT)
@@ -2476,8 +2645,11 @@ static void open_row(unsigned r)
 		return;
 	}
 	case 4: type_text(V_BTEXT, s_tx.text); return;
-	case 5: s_tx.every = (uint8_t)((s_tx.every + 1u) % EVERY); break;
-	case 6: s_tx.path = (uint8_t)((s_tx.path + 1u) % SN_PATHS); break;
+	case 5: go(V_EVERY); return;
+	case 6:
+		go(V_PATH);
+		s_path = s_tx.path;
+		return;
 	case 7:
 		s_reply = 0;
 		go(V_REPLIES);
@@ -2498,6 +2670,7 @@ static void open_row(unsigned r)
 	case 22: s_tx.retry = (uint8_t)((s_tx.retry + 1u) % 6u); break;
 	case 23: s_tx.delay = (uint16_t)(s_tx.delay >= 600u ? 200u : s_tx.delay + 100u); break;
 	case 24: s_tx.low = !s_tx.low; break;
+	case 26: s_more.no_bln = !s_more.no_bln; break;
 	default:
 		s_level_from = V_SETUP;
 		go(V_LEVEL);
@@ -2665,6 +2838,13 @@ static AppsResult_t key(KEY_Code_t k)
 		alert_key(k);
 		return APPS_STAY;
 	}
+	if ((d == 8 || d == 9) && (s_view == V_LIST || s_view == V_STATION || s_view == V_MSGS || s_view == V_MSG)) {
+		delete_key(d);
+		return APPS_STAY;
+	}
+	if (s_del_ms)
+		s_note = false;
+	s_del_ms = 0;
 	switch (s_view) {
 	case V_BYE:
 		if (d == 1 || (d == 2 && s_mod_id >= 0)) {
@@ -2733,16 +2913,6 @@ static AppsResult_t key(KEY_Code_t k)
 			return list_key(k, d);
 		break;
 	case V_MSG:
-		if (d == 8) {
-			if (deleting()) {
-				drop_msg(s_msg);
-				go(V_MSGS);
-				note("DELETED");
-			} else
-				s_del_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
-			break;
-		}
-		s_del_ms = 0;
 		if (move) {
 			s_msg = step(k, s_msg, s_set.msgs);
 			read_msg(s_msg);
@@ -2831,12 +3001,30 @@ static AppsResult_t key(KEY_Code_t k)
 	case V_TO:
 	case V_TEXT:
 	case V_BTEXT:
+	case V_PTEXT:
 	case V_RTEXT:
 		text_key(k);
 		break;
 	case V_HOURS:
 	case V_KM:
+	case V_EVERY:
 		number_key(k, d);
+		break;
+	case V_PATH:
+		if (k == KEY_ACT_EXIT)
+			go(V_SETUP);
+		else if (move)
+			s_path = step(k, s_path, PATHS);
+		else if (k == KEY_ACT_MENU || (d >= 1 && d <= (int)PATHS)) {
+			s_path = d >= 1 ? (uint8_t)(d - 1) : s_path;
+			if (s_path == P_TYPED)
+				type_text(V_PTEXT, s_more.path);
+			else {
+				s_tx.path = s_path;
+				changed();
+				go(V_SETUP);
+			}
+		}
 		break;
 	case V_MODE:
 		if (move)
