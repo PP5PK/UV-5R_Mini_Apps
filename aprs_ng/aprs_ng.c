@@ -20,10 +20,11 @@
 #include "ng_packet.h"
 #include "ng_send.h"
 #include "ng_symbol.h"
+#include "ng_phone.h"
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.0"
+#define APP_VERSION "1.1"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -42,7 +43,7 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define SAVE_06   0x474E3033u            /* 0.6 to 0.10: Saved without more */
 #define SAVE_05   0x474E3032u            /* 0.5: Saved without tx and more */
 #define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3038u
+#define KEPT_KEY  0x4B4E3039u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -103,7 +104,7 @@ typedef struct {                         /* what the flash keeps */
 	struct {
 		uint32_t every;              /* BEACON: minutes; 0: only by key 1 */
 		char     path[SN_PATH];      /* the one typed */
-		uint8_t  no_bln, spare[3];
+		uint8_t  no_bln, phone, miles, spare;   /* phone: a PH_ value; miles: and MPH and feet */
 	} more;
 } Saved;
 _Static_assert(offsetof(Saved, more) == 1892u, "as 0.6 to 0.10 saved it");
@@ -128,6 +129,7 @@ typedef struct {
 	uint32_t bcn_ms, bcn_sent;           /* when the last beacon went, if one did */
 	struct { uint32_t is, ms; } gone[MESSAGES]; /* messages deleted here: what they were and when they came */
 	uint32_t gone_at;
+	uint32_t pos_ms;                     /* when the phone gave the position; 0: typed */
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
 } Kept;
@@ -159,6 +161,7 @@ typedef struct {
 
 enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_EVERY, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
 	V_TEXT, V_BTEXT, V_PTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_PATH, V_BT, V_BYE };
+enum { PH_KEY, PH_OPENING, PH_BEACONS, PHONES };   /* when the phone is asked for the position, besides with key 5 */
 enum { P_NONE, P_WIDE1, P_WIDE12, P_TYPED, PATHS };
 #define BYE_MS 10000u                    /* then what is marked happens */
 enum { NO_ALERT, A_BEACON, A_OWN, A_MSG };
@@ -200,6 +203,9 @@ static uint8_t  s_silent;
 static bool     s_told;
 static uint32_t s_notice_ms;             /* the notices come once more some time after this; 0: they have, or need not */
 static uint8_t  s_note_s;                /* how long the note over a list stays */
+static bool     s_ph, s_ph_open;         /* it listens for the phone; do so as the app has just opened */
+static uint8_t  s_ph_heard;              /* the last PH_ of ph_heard in this time */
+static uint32_t s_ph_ms, s_ph_for, s_ph_last;   /* since when, for how long; when it ended */
 static uint32_t s_del_ms;                /* key 8 or 9 once: once more deletes; 0: not */
 static uint8_t  s_del_key, s_path;       /* s_path: the row marked in V_PATH */
 static uint8_t  s_says;                  /* how many wait in say[], with the one that is on */
@@ -214,6 +220,7 @@ static uint32_t s_dw_ms;
 #define DW_END   3200u
 #define DW_TEXT  "DW PAUSED: " MODE_TEXT
 #define SAY_WAIT 1500u                   /* a change on the radio is followed by its own SAVED, for a second */
+static uint8_t  s_help, s_help_from;     /* the page, and the view that comes back */
 static uint8_t  s_write_from, s_reply;   /* the view where the writing began; the quick reply marked */
 static uint8_t  s_acks, s_acked_at;
 static bool     s_bcn_now;               /* key 1 */
@@ -501,7 +508,13 @@ static void go(uint8_t view);
 static unsigned bcn_secs(void) { return BCN_S[s_set.bcn_time & ~TIME_10]; }
 static unsigned msg_secs(void) { return MSG_S[s_set.msg_time & ~TIME_10]; }
 
-static bool typing(void) { return (s_view >= V_FREQ && s_view <= V_RTEXT) || s_view == V_BYE; }   /* alerts wait */
+static bool typing(void)
+{
+	uint8_t v = s_view == V_HELP ? s_help_from : s_view;
+
+	return (v >= V_FREQ && v <= V_RTEXT) || v == V_BYE;
+}
+   /* alerts wait */
 
 static void alert(uint8_t what)
 {
@@ -633,7 +646,7 @@ static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t 
 	put(m[0].no, no);
 	m[0].flags = flags;
 	m[0].ms = gAppsUptimeMs;
-	if (s_msg < last && (s_view == V_MSG || s_view == V_REPLY || s_msg))   /* the one marked stays marked */
+	if (s_msg < last && (s_view == V_MSG || s_view == V_REPLY || s_view == V_HELP || s_msg))   /* the one marked stays marked */
 		s_msg++;
 	if (s_alert == A_MSG && s_al_msg < last)
 		s_al_msg++;
@@ -975,6 +988,8 @@ static void load(void)
 		v->tx.table = '/';
 	}
 	v->tx.path %= PATHS;
+	v->more.phone %= PHONES;
+	v->more.miles &= 1u;
 	v->more.path[SN_PATH - 1u] = 0;
 	{
 		char p[SN_PATH];
@@ -1063,8 +1078,10 @@ static char *put_age(char *o, uint32_t ms)
 	return put(put_n(o, m / 1440u), "D");
 }
 
-static char *put_km(char *o, uint32_t m)
+static char *put_km(char *o, uint32_t m)     /* or miles */
 {
+	if (s_more.miles)
+		m = (uint32_t)((uint64_t)m * 1000000u / 1609344u);   /* 1/1000 mile */
 	if (m < 9950u) {
 		m = (m + 50u) / 100u;
 		o = put_n(o, m / 10u);
@@ -1072,6 +1089,8 @@ static char *put_km(char *o, uint32_t m)
 		*o++ = (char)('0' + m % 10u);
 	} else
 		o = put_n(o, (m + 500u) / 1000u);
+	if (s_more.miles)
+		return put(o, m < 9999500u ? "MI" : "M");
 	return put(o, m < 9999500u ? "KM" : "K");   /* 6 characters at most */
 }
 
@@ -1215,6 +1234,11 @@ static void note_beacon(const Packet *p, unsigned why)
 	s_note_s = (uint8_t)bcn_secs();
 }
 
+/* Pages of nine rows; title() has their names. A/B opens the one of the screen that is on. */
+enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_PHONE, H_LEVEL, H_MAIN, HELPS };
+static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "PHONE GPS", "LEVEL",
+	"MAIN SCR." };
+
 static const char *title(void)               /* 14 characters with what stands at its right: the battery is there too */
 {
 	switch (s_alert) {
@@ -1252,7 +1276,7 @@ static const char *title(void)               /* 14 characters with what stands a
 	case V_CALLS:   return "CALL LIST";
 	case V_LEVEL:   return "LEVEL";
 	case V_BYE:     return "APRS NG";
-	default:        return "HELP";
+	default:        return HELP_NAME[s_help];
 	}
 }
 
@@ -1266,6 +1290,11 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 	if (s_why) {
 		put(L(r), s_why);
 		ink(r, COLOR_WARN);
+	} else if (s_ph) {
+		uint32_t on = gAppsUptimeMs - s_ph_ms;
+
+		put(put_n(put(L(r), "ASKING THE PHONE "), (s_ph_for - (on < s_ph_for ? on : s_ph_for) + 999u) / 1000u), "S");
+		ink(r, COLOR_ACCENT);
 	} else if (s_bt_link) {
 		put(L(r), "TURN BLUETOOTH OFF");
 		ink(r, COLOR_WARN);
@@ -1337,6 +1366,8 @@ static void draw_list(void)
 		put(L(2), "NO STATION YET");
 		put(L(4), "WAITING FOR PACKETS");
 		ink(4, COLOR_DIM);
+		put(L(6), "A/B: HELP");
+		ink(6, COLOR_DIM);
 	}
 	draw_foot("0 SETUP   * MESSAGES");
 }
@@ -1483,15 +1514,17 @@ static void draw_packet(const Packet *p, unsigned r, bool all)
 		ink((int)r++, COLOR_DIM);
 	}
 	if (p->has_move && p->speed) {
-		o = put(put_n(L(r), p->speed), "KM/H TO ");
+		o = s_more.miles ? put(put_n(L(r), (p->speed * 6214u + 5000u) / 10000u), "MPH TO ") : put(put_n(L(r), p->speed), "KM/H TO ");
 		put(o, PK_WAYS[(p->course * 2u + 45u) / 90u % 8u]);
 		r++;
 	}
 	if (p->has_alt && all) {
+		uint32_t alt = (uint32_t)(p->alt < 0 ? -p->alt : p->alt);
+
 		o = put(L(r), "ALTITUDE ");
 		if (p->alt < 0)
 			*o++ = '-';
-		put(put_n(o, (uint32_t)(p->alt < 0 ? -p->alt : p->alt)), "M");
+		put(put_n(o, s_more.miles ? (uint32_t)(((uint64_t)alt * 3281u + 500u) / 1000u) : alt), s_more.miles ? "FT" : "M");
 		r++;
 	}
 	if (p->via[0] && all) {
@@ -1547,7 +1580,7 @@ static void draw_alert(void)
 	ink(9, COLOR_DIM);
 }
 
-static const uint8_t PAGE_ROWS[3] = { 8, 8, 7 };
+static const uint8_t PAGE_ROWS[3] = { 8, 8, 8 };
 static const char PATH_NAME[P_TYPED][8] = { "NONE", "WIDE1-1", "WIDE1+2" };
 static const char PATH_OF[P_TYPED][16] = { "", "WIDE1-1", "WIDE1-1,WIDE2-1" };
 static const char *const RULE_NAME[AL_RULES] = { "ALL", "NEW", "MOVED", "OFF" };
@@ -1568,11 +1601,15 @@ static void setup_row(int at, unsigned r, const char *label, const char *value)
 static void draw_setup(void)
 {
 	char b[14], far[12], *o;
+	unsigned n;
 
 	put(put_n(L(-1), s_page + 1u), "/3");
 	if (s_page == 0) {
 		setup_row(0, 0, "CALL", s_set.call[0] ? s_set.call : "NONE");
-		setup_row(1, 1, "POSITION", s_set.has_pos ? "" : "NONE");
+		put(b, s_set.has_pos ? "" : "NONE");
+		if (s_set.has_pos && s_list->pos_ms)
+			put_age(put(b, "GPS "), s_list->pos_ms);
+		setup_row(1, 1, "POSITION", b);
 		b[0] = 0;
 		if (s_set.has_pos) {
 			o = put_degrees(put(L(2), " "), s_set.lat, false);
@@ -1608,8 +1645,9 @@ static void draw_setup(void)
 		setup_row(0, 0, "BEACONS", RULE_NAME[s_set.rule]);
 		put(put_n(b, s_set.new_after), "H");
 		setup_row(1, 1, "NEW AFTER", b);
-		o = put(put_n(far, s_set.moved_by / 10u), ".");
-		put(put_n(o, s_set.moved_by % 10u), "KM");
+		n = s_more.miles ? (s_set.moved_by * 1000u + 804u) / 1609u : s_set.moved_by;   /* tenths */
+		o = put(put_n(far, n / 10u), ".");
+		put(put_n(o, n % 10u), s_more.miles ? "MI" : "KM");
 		setup_row(2, 2, "MOVED BY", far);
 		setup_row(3, 3, "OWN BEACON", s_set.own ? "ON" : "OFF");
 		put_n(b, s_set.calls);
@@ -1639,12 +1677,18 @@ static void draw_setup(void)
 		put(put_n(b, s_tx.delay), "MS");
 		setup_row(3, 3, "TX DELAY", b);
 		setup_row(4, 4, "TX POWER", s_tx.low ? "LOW" : "HIGH");
-		setup_row(5, 5, "LEVEL, COUNTERS", "");
+		setup_row(5, 5, "UNITS", s_more.miles ? "MILES" : "KM");
 		setup_row(6, 6, "BULLETINS", s_more.no_bln ? "OFF" : "ON");
+		setup_row(7, 7, "PHONE GPS", s_more.phone == PH_KEY ? "KEY 5" : s_more.phone == PH_OPENING ? "OPENING" : "BEACONS");
 	}
 	if (s_page == 2u) {
-		put(put(L(8), "APRS NG "), APP_VERSION);
-		ink(8, COLOR_DIM);
+		if (s_sel_row == 7u)
+			put(L(8), s_more.phone == PH_KEY ? "ONLY WITH KEY 5" : s_more.phone == PH_OPENING ? "WHEN THE APP OPENS" : "BEFORE EACH BEACON");
+		else if (s_sel_row == 5u)
+			put(L(8), s_more.miles ? "MILES, MPH, FEET" : "KM, KM/H, METERS");
+		else
+			put(put(L(8), "APRS NG "), APP_VERSION);
+		ink(8, s_sel_row == 7u || s_sel_row == 5u ? COLOR_INFO : COLOR_DIM);
 	}
 	put(L(9), "MENU CHANGE   * PAGE");
 	ink(9, COLOR_DIM);
@@ -1739,7 +1783,7 @@ static void draw_number(void)
 		v = v * 10u + (uint32_t)(s_type[i] - '0');
 	if (s_view == V_KM) {
 		o = put(put_n(o, v / 10u), ".");
-		put(put_n(o, v % 10u), " KM");
+		put(put_n(o, v % 10u), s_more.miles ? " MILES" : " KM");
 	} else
 		put(put_n(o, v), s_view == V_EVERY ? " MINUTES" : " HOURS");
 	ink(2, COLOR_ACCENT);
@@ -1873,13 +1917,61 @@ static void draw_level(void)
 	ink(9, COLOR_DIM);
 }
 
+static const char *const HELP[HELPS] = {
+	"UP/DN PICK MENU OPEN\n* TO THE MESSAGES\n1 SEND MY BEACON\n2 WRITE TO THIS ONE\n3 WRITE TO ANOTHER\n4 ALERT FOR THIS ONE\n5 POSITION BY PHONE\n"
+	"8 DELETE  9 ALL\n0 SETUP   7 LEVEL",
+	"WHAT IT SENT LAST.\n4 WHEN IT IS HEARD:\n NORMAL AS THE SETUP\n ALWAYS AN ALERT\n NEVER AN ALERT\n2 WRITE TO IT\n8 DELETE IT\nUP/DOWN THE NEXT ONE",
+	"MENU OPEN  2 ANSWER\nWAIT  NOT SENT YET\nSENT  NO ACK YET\nACKED IT ARRIVED\nNOACK NOBODY ANSWERS\nREJ   IT WAS REFUSED\nBLN   A BULLETIN\n"
+	"8 DELETE  9 ALL\n* TO THE BEACONS",
+	"MENU ANSWER IT, OR\n SEND IT AGAIN AFTER\n NOACK\nANSWERS: 1-6 SEND A\n READY ONE, 7 WRITES\n YOUR OWN\n8 DELETE IT\nUP/DOWN THE NEXT ONE",
+	"2-9 LETTERS: AGAIN\n FOR THE NEXT ONE\n0 SPACE  1 SIGNS\n# LETTERS OR NUMBERS\n* DELETES\nUP/DOWN CHANGE THE\n LAST ONE\nMENU OK  EXIT BACK",
+	"* TO THE NEXT PAGE\n2 POSITION, DEGREES\n3 OR AS A LOCATOR\n4 YOUR MAP SYMBOL\n5 TEXT IN THE BEACON\n6 BEACON: MINUTES,\n 0 ONLY BY KEY 1\n"
+	"7 PATH: DIGIPEATERS\n8 THE READY ANSWERS",
+	"1 ALL: EACH BEACON\n NEW: NOT HEARD FOR\n THE HOURS OF ROW 2\n MOVED: AS IN ROW 3\n4 MINE CAME BACK\n5 CALLS WITH A RULE\n OF THEIR OWN\n"
+	"6 WHOLE SCREEN, LINE\n7 8 TIME ON SCREEN",
+	"1 MODE: COMPARE WITH\n KEY 7 OF THE LISTS\n2 FREQ: SIX DIGITS\n3 AGAIN WITH NO ACK\n4 DELAY: MORE IF NOT\n HEARD\n6 KM OR MILES\n"
+	"8 WHEN TO ASK THE\n PHONE THE POSITION",
+	"PUT THE APP APRS NG\nGPS ON THE PHONE,\nTYPE YOUR CALL THERE\nAND START IT. THEN\nPRESS 5 HERE.\nNOTHING TO PAIR.\n"
+	"WHILE IT ASKS, THE\nRECEPTION IS WORSE.",
+	"HEARD: PACKETS\nOK: DECODED, AND %\nFIX: MENDED ONES\n1-4 CHOOSE THE MODE\nLOST: OVER 3% IS BAD\nAUDIO: NEAR 0 IS BAD\nBAD: DAMAGED ONES\n* CLEARS THEM",
+	"EXIT, THEN 2: IT\nRECEIVES ON THE MAIN\nSCREEN. ALSO WITH\nMODULATION APRS IN\nTHE MENU; FM ENDS IT\nTHE SPEAKER IS OFF.\n"
+	"TURN BLUETOOTH OFF\nIN THE MENU: BETTER\nRECEPTION." };
+
+static unsigned help_for(uint8_t view)
+{
+	switch (view) {
+	case V_LIST:    return H_BEACONS;
+	case V_STATION: return H_STATION;
+	case V_MSGS:    return H_MSGS;
+	case V_MSG:
+	case V_REPLY:   return H_MSG;
+	case V_SYMBOL:
+	case V_PATH:
+	case V_REPLIES: return H_SETUP;
+	case V_CALLS:   return H_ALERTS;
+	case V_MODE:    return H_RADIO;
+	case V_LEVEL:   return H_LEVEL;
+	case V_BT:      return H_MAIN;
+	case V_SETUP:   return H_SETUP + s_page;
+	default:        return H_WRITE;
+	}
+}
+
 static void draw_help(void)
 {
-	static const char *const T[] = { "UP/DOWN  PICK", "MENU     OPEN", "*        MESSAGES", "1        MY BEACON",
-		"2 WRITE 3 TO ANOTHER", "4 ALERT  7 LEVEL", "8 DELETE 9 ALL", "0 SETUP  EXIT CLOSE", "THE SPEAKER IS OFF", "EXIT BACK" };
+	const char *t = HELP[s_help];
 
-	for (unsigned r = 0; r < sizeof T / sizeof T[0]; r++)
-		put(L(r), T[r]);
+	put_n(put(put_n(L(-1), s_help + 1u), "/"), HELPS);
+	for (unsigned r = 0; *t && r < 9u; r++) {
+		char *o = L(r);
+
+		while (*t && *t != '\n')
+			*o++ = *t++;
+		*o = 0;
+		if (*t)
+			t++;
+	}
+	put(L(9), "UP/DOWN PAGE    EXIT");
 	ink(9, COLOR_DIM);
 }
 
@@ -2087,6 +2179,92 @@ static bool send_tones(const uint8_t *f, unsigned n)
 	return true;
 }
 
+/* ------------------------------------------------------------------------------------------------ the phone's position */
+/* Bluetooth costs samples, and with them packets: it is on only for a short time, until the phone was heard. The phone announces the
+ * position four times a second, and the radio only listens: no pairing and no connection. */
+#define PH_TIME 15000u
+
+static void ph_stop(void)
+{
+	if (!s_ph)
+		return;
+	s_ph = false;
+	s_ph_last = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	s_dirty = true;
+	listen_stop();                           /* the clock and the interrupts change under it */
+	BT_LeScanStop();
+	listen_start();
+}
+
+static bool ph_start(uint32_t ms)
+{
+	if (s_ph)
+		return true;
+	if (!(BT_Caps() & BT_CAP_LE_SCAN))
+		return false;
+	listen_stop();
+	s_ph = BT_LeScanStart(false);
+	listen_start();
+	s_ph_ms = gAppsUptimeMs;
+	s_ph_for = ms;
+	s_ph_heard = PH_NONE;
+	s_dirty = true;
+	return s_ph;
+}
+
+static void ph_got(int32_t lat, int32_t lon)
+{
+	int32_t a = lat - s_set.lat, b = lon - s_set.lon;
+	bool far = !s_set.has_pos || a > 5 || a < -5 || b > 5 || b < -5;   /* 100 m: worth a writing to the flash */
+
+	s_set.lat = lat;
+	s_set.lon = lon;
+	s_set.has_pos = 1;
+	s_list->pos_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	note("POSITION RECEIVED");
+	if (far && !s_mode)                      /* a mode has to end to save: with the next message */
+		changed();
+	else
+		seal();
+}
+
+static void ph_tick(void)
+{
+	uint32_t now = gAppsUptimeMs, every = s_more.every * 60000u, ms;
+	int32_t lat, lon;
+	BT_LeReport_t r;
+
+	if (!s_ph) {
+		if (s_ph_open && !s_mode && s_view == V_LIST) {
+			s_ph_open = false;
+			if (s_more.phone == PH_OPENING && s_set.call[0] && (!s_list->pos_ms || now - s_list->pos_ms > 600000u))
+				(void)ph_start(PH_TIME);
+		}
+		if (s_more.phone != PH_BEACONS || !every || !s_set.call[0] || !s_on || (s_mode && s_mode_freq != s_set.freq))
+			return;
+		ms = every / 4u < PH_TIME ? every / 4u : PH_TIME;   /* so that a short interval leaves time to receive */
+		if (beacon_in() <= ms && (!s_ph_last || now - s_ph_last > every / 2u) && !s_active)
+			(void)ph_start(ms);
+		return;
+	}
+	for (unsigned i = 0; i < 16u && BT_LePoll(&r); i++) {
+		int what = ph_heard(r.data, r.len, s_set.call, &lat, &lon);
+
+		if (what == PH_POSITION) {
+			ph_stop();
+			ph_got(lat, lon);
+			return;
+		}
+		if (what)
+			s_ph_heard = (uint8_t)what;
+	}
+	if (now - s_ph_ms > s_ph_for) {
+		ph_stop();
+		if (!s_mode)
+			note(s_ph_heard == PH_OLD ? "PHONE: NO POSITION" : s_ph_heard == PH_OTHER ? "PHONE: ANOTHER CALL" : "NO PHONE HEARD");
+	}
+}
+
 /* On the app's own frequency, whatever the main screen has; that comes back afterwards. */
 static bool transmit(const char *info)
 {
@@ -2112,6 +2290,8 @@ static bool transmit(const char *info)
 	gVfo.power = s_tx.low ? POWER_LOW : POWER_HIGH;
 	why = RADIO_TxRefusal();                 /* TX LOCK, the bands and the calibration are the radio's to judge */
 	if (!why) {
+		if (s_ph)
+			BT_LeScanStop();
 		listen_stop();
 		BK4819_WriteRegister(0x2Bu, s_keep2b);
 		ok = RADIO_StartTx();
@@ -2126,6 +2306,8 @@ static bool transmit(const char *info)
 			RADIO_Apply();                   /* the channel's own tones and width again */
 		else
 			RADIO_ProbeBegin();              /* the transmitter ended it */
+		if (s_ph)
+			s_ph = BT_LeScanStart(false);
 		listen_start();
 	}
 	if (!ok)
@@ -2216,7 +2398,7 @@ static void sending(void)
 		} else if (!m)
 			m = c;
 	}
-	auto_bcn = s_more.every && can_beacon() && !beacon_in();
+	auto_bcn = s_more.every && can_beacon() && !beacon_in() && !s_ph;   /* the phone is being asked */
 	if (channel_busy() || (!s_acks && !m && !s_bcn_now && !auto_bcn))
 		return;
 	/* The keys are not read while it sends. */
@@ -2334,6 +2516,7 @@ static void typing_key(KEY_Code_t k, int d)
 			s_set.lat = s_new_lat;
 			s_set.lon = p;
 			s_set.has_pos = 1;
+			s_list->pos_ms = 0;
 			changed();
 			go(V_SETUP);
 		}
@@ -2389,7 +2572,7 @@ static void number_key(KEY_Code_t k, int d)
 		if (s_bad)
 			return;
 		if (s_view == V_KM)
-			s_set.moved_by = (uint16_t)v;
+			s_set.moved_by = (uint16_t)(s_more.miles ? (v * 1609u + 500u) / 1000u : v);
 		else if (s_view == V_EVERY)
 			s_more.every = v;
 		else
@@ -2602,6 +2785,7 @@ static void text_key(KEY_Code_t k)
 		s_set.lat = lat;
 		s_set.lon = lon;
 		s_set.has_pos = 1;
+		s_list->pos_ms = 0;
 	} else if (s_view == V_ADD && length(t) >= 2u) {
 		if (!al_is_call(t) && length(t) < PK_CALL - 1u)
 			put(t + length(t), "*");
@@ -2670,11 +2854,10 @@ static void open_row(unsigned r)
 	case 22: s_tx.retry = (uint8_t)((s_tx.retry + 1u) % 6u); break;
 	case 23: s_tx.delay = (uint16_t)(s_tx.delay >= 600u ? 200u : s_tx.delay + 100u); break;
 	case 24: s_tx.low = !s_tx.low; break;
+	case 25: s_more.miles ^= 1u; break;
 	case 26: s_more.no_bln = !s_more.no_bln; break;
-	default:
-		s_level_from = V_SETUP;
-		go(V_LEVEL);
-		return;
+	case 27: s_more.phone = (uint8_t)((s_more.phone + 1u) % PHONES); break;
+	default: return;
 	}
 	changed();
 }
@@ -2812,14 +2995,19 @@ static AppsResult_t list_key(KEY_Code_t k, int d)   /* the keys that both lists 
 	} else if (d == 1) {
 		s_bcn_now = can_beacon();
 		note(s_bcn_now ? "BEACON: WAITING" : s_set.call[0] ? "SET POSITION: KEY 0" : "SET YOUR CALL: KEY 0");
+	} else if (d == 5) {
+		if (s_ph) {
+			ph_stop();
+			note("STOPPED");
+		} else
+			note(!s_set.call[0] ? "SET YOUR CALL: KEY 0" : ph_start(PH_TIME) ? "START APRS NG GPS" : "NO BLUETOOTH HERE");
 	} else if (d == 2 && s_view == V_LIST && s_list->n)
 		write_to(s_list->s[marked()].p.call);
 	else if (d == 2 && s_view == V_MSGS && s_set.msgs)
 		write_to(s_list->v.msgs[s_msg].call);
 	else if (d == 3) {
 		write_to("");
-	} else if (k == KEY_ACT_AB)
-		go(V_HELP);
+	}
 	return APPS_STAY;
 }
 
@@ -2836,6 +3024,19 @@ static AppsResult_t key(KEY_Code_t k)
 	s_dirty = true;
 	if (s_alert) {
 		alert_key(k);
+		return APPS_STAY;
+	}
+	if (s_view == V_HELP && (k == KEY_ACT_EXIT || k == KEY_ACT_AB)) {
+		s_view = s_help_from;                /* not go(): what was being typed is still there */
+		s_full = true;
+		return APPS_STAY;
+	}
+	if (k == KEY_ACT_AB && s_view != V_HELP && s_view != V_BYE) {
+		s_del_ms = 0;
+		s_help = (uint8_t)help_for(s_view);
+		s_help_from = s_view;
+		s_view = V_HELP;
+		s_full = true;
 		return APPS_STAY;
 	}
 	if ((d == 8 || d == 9) && (s_view == V_LIST || s_view == V_STATION || s_view == V_MSGS || s_view == V_MSG)) {
@@ -3057,8 +3258,8 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		break;
 	default:
-		if (k == KEY_ACT_EXIT || k == KEY_ACT_AB)
-			go(V_LIST);
+		if (move)
+			s_help = step(k, s_help, HELPS);
 	}
 	return APPS_STAY;
 }
@@ -3075,6 +3276,9 @@ static void mode_end(void)
 	if (!s_w)
 		return;
 	listen_stop();
+	if (s_ph)
+		BT_LeScanStop();
+	s_ph = false;
 	s_list->mode_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
 	s_list->mode_freq = s_mode_freq;
 	seal();
@@ -3152,10 +3356,11 @@ static void mode_tick(bool run)
 	mode_hears();
 	mode_regs();
 	filters();
+	ph_tick();
 	sending();
 	/* The system gives an app its place in the flash only while it opens. So for a new message the mode ends here, by giving the
 	 * scratch RAM back, and the system starts it again at once: enter() then saves. */
-	if (s_save && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
+	if (s_save && !s_ph && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
 		s_save_ms = now;
 		s_list->saving = 1;
 		(void)SCRATCH_Get(&len);             /* mode_end has run when this returns: nothing of ours is left to touch */
@@ -3219,7 +3424,7 @@ static void enter(void)
 	}
 	if (bt)
 		s_view = V_BT;
-	s_full = true;
+	s_full = s_ph_open = true;
 	s_key_ms = s_draw_ms = gAppsUptimeMs;
 	RADIO_ProbeBegin();
 	s_keep2b = BK4819_ReadRegister(0x2Bu);
@@ -3236,6 +3441,9 @@ static void leave(void)
 		return;
 	}
 	listen_stop();
+	if (s_ph)
+		BT_LeScanStop();
+	s_ph = false;
 	TEXT_End();
 	save(true);
 	seal();                                  /* what the flash did not take goes on from here the next time */
@@ -3262,6 +3470,7 @@ static AppsResult_t tick(bool full)
 	if (s_on)
 		filters();
 	show_alerts();
+	ph_tick();
 	sending();
 	save(false);
 	draw(full);
@@ -3269,14 +3478,18 @@ static AppsResult_t tick(bool full)
 }
 
 USER_APP_RX("APRS NG", enter, key, tick, leave,
+	"A/B  HELP PAGES\n"
 	"UP/DN  PICK\n"
 	"MENU  OPEN\n"
-	"*  MESSAGES\n"
+	"EXIT  BACK, CLOSE\n"
+	"*  OTHER LIST\n"
+	"0  SETUP\n"
 	"1  MY BEACON\n"
 	"2  WRITE\n"
 	"3  WRITE TO\n"
 	"4  ALERT RULE\n"
-	"0  SETUP\n"
+	"5  PHONE GPS\n"
 	"7  LEVEL\n"
-	"A/B  HELP\n"
-	"EXIT  CLOSE");
+	"X2 8  DELETE\n"
+	"X2 9  DELETE ALL\n"
+	"KEYS OF THE LISTS. A/B EXPLAINS EACH SCREEN.");

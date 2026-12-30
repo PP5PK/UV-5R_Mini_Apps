@@ -1,6 +1,6 @@
 /* The app's screens, keys, alerts and saved data on a PC, with the radio imitated. FW: a checkout of the firmware's source.
  * gcc -no-pie -g -fsanitize=address,undefined -I.. -I$FW/src -I$FW/src/driver -o /tmp/st screens_test.c ../ng_alert.c \
- *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c ../ng_send.c ../ng_symbol.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
+ *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c ../ng_phone.c ../ng_send.c ../ng_symbol.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +45,12 @@ void ST7735S_FillRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c) { 
 void UI_TitleBar(const char *l, const char *r) { snprintf(scr[0], sizeof scr[0], "%-*s%s", (int)(20 - strlen(r)), l, r); if (strlen(l) + strlen(r) > 14) { bad++; printf("WRONG title %s\n", scr[0]); } }
 uint8_t UI_PrintPadded(const char *t, uint8_t x, uint8_t y, uint16_t c, uint16_t bg, uint8_t n) { (void)x; (void)bg; (void)n; row((y - 16) / 11, t, c); return 0; }
 void APP_Notify(void) { notified++; }
+static bool bt_scan; static int bt_starts; static BT_LeReport_t bt_q; static bool bt_has;
 bool BT_IsConnected(void) { return false; }
+uint8_t BT_Caps(void) { return BT_CAP_LE_SCAN; }
+bool BT_LeScanStart(bool a) { if (a) { bad++; puts("WRONG: it asks for more"); } bt_scan = true; bt_has = false; bt_starts++; gBtLe.step = 6; return true; }
+void BT_LeScanStop(void) { bt_scan = false; gBtLe.step = 0; }
+bool BT_LePoll(BT_LeReport_t *o) { if (!bt_scan || !bt_has) return false; *o = bt_q; bt_has = false; return true; }
 void BT_Init(BT_ReceiveHandler_t on) { (void)on; }
 uint16_t BK4819_ReadRegister(uint8_t r) { (void)r; return 0; }
 /* the transmitter: the tones back to bits, the bits to the frame, and of the frame what it says */
@@ -151,6 +156,11 @@ static void fresh(void)                      /* the system clears the app's RAM 
 }
 static void setting(void) { s_set.lat = -156677; s_set.lon = -298810; s_set.has_pos = 1; memcpy(s_set.call, "PP5PK-7", 8); changed(); run(6000); }
 
+static void PHONE(const char *call, unsigned age, int32_t lat, int32_t lon)
+{
+	unsigned c = (unsigned)strlen(call); uint8_t *d = bt_q.data; memset(&bt_q, 0, sizeof bt_q);
+	uint8_t h[8] = { (uint8_t)(15 + c), 0xFF, 0xFF, 0xFF, 'N', 'G', 1, (uint8_t)age }; memcpy(d, h, 8); memcpy(d + 8, &lat, 4); memcpy(d + 12, &lon, 4); memcpy(d + 16, call, c); bt_q.len = (uint8_t)(16 + c); bt_has = true;
+}
 int main(int argc, char **argv)
 {
 	verbose = argc > 1 && !strcmp(argv[1], "-v");
@@ -172,7 +182,7 @@ int main(int argc, char **argv)
 	keys("1"); see("rule", 9, "NOT HEARD FOR 12H"); keys("1"); see("rule 2", 9, "NEW OR MOVED 0.5KM"); keys("1"); see("rule 3", 9, "ONLY THE CALL LIST"); keys("1");
 	keys("5"); see("no calls", 3, "THE LIST IS EMPTY"); keys("17 999#5M"); see("add a beginning", 1, ">PY5*         ALWAYS"); keys("2"); see("stays", 1, ">PY5*"); keys("M"); see("never", 1, ">PY5*          NEVER");
 	keys("17 7#5#222 22 2221#9M"); show("second call"); keys("2"); see("any", 2, ">PP5CBC*"); keys("2"); see("none", 2, ">PP5CBC "); keys("3"); is("one left", s_set.calls, 1); keys("3"); is("empty", s_set.calls, 0); keys("E*"); see("radio", 1, ">1 RX MODE      STD+");
-	keys("1"); see("mode", 2, ">2 STD+ (NOW)"); keys("E6"); see("level", 0, "LEVEL"); keys("E"); see("back", 6, ">6 LEVEL"); keys("EH"); see("help", 0, "HELP"); keys("H");
+	keys("1"); see("mode", 2, ">2 STD+ (NOW)"); keys("E6"); see("units", 6, ">6 UNITS       MILES"); see("which", 9, "MILES, MPH, FEET"); show("UNITS"); keys("6"); see("units", 6, ">6 UNITS          KM"); see("which", 9, "KM, KM/H, METERS"); keys("E7"); see("level", 0, "LEVEL"); keys("E"); see("back", 0, "BEACONS"); keys("H"); see("help", 0, "BEACONS         1/11"); keys("H");
 
 	unsigned nfb;
 	/* beacons */
@@ -243,6 +253,22 @@ int main(int argc, char **argv)
 	run(16000); k = sents; nfb = notified; hear("PY5ABC", "", ":BLN1     :NET TODAY 20:00 ON 145.570"); is("a bulletin", s_set.msgs, 1); is("no alert", s_alert, NO_ALERT); is("no light", notified, nfb); keys("8"); run(5300); see("new", 1, ">PY5ABC    NEW"); show("bulletin"); hear("PY5ABC", "", ":BLN1     :NET TODAY 20:00 ON 145.570"); is("once", s_set.msgs, 1); keys("M"); see("which", 2, "BULLETIN 1"); show("open bulletin"); keys("E"); see("read", 1, ">PY5ABC    BLN"); hear("PY5ABC", "", ":BLN1     :NET TODAY 21:00"); is("in its place", s_set.msgs, 1); see("new again", 1, ">PY5ABC    NEW"); hear("PY5ABC", "", ":BLN2WXYZ9:RAIN"); hear("PY5DEF", "", ":BLN1     :OTHER"); hear("PY5DEF", "", ":BLNQ     :THREE"); is("four", s_set.msgs, 4); hear("PY5DEF", "", ":BLN5     :FIVE"); is("no more than four", s_set.msgs, 4); hear("PP5PK-7", "PP5DIG-1", ":BLN7     :MINE"); is("not my own", s_set.msgs, 4); run(5000); is("no ack", sents, k);
 	s_msg = 0; keys("88"); is("deleted", s_set.msgs, 3); gAppsUptimeMs += 3u * 3600000u; hear("PY5DEF", "", ":BLN5     :FIVE"); is("does not come back in hours", s_set.msgs, 3); s_more.no_bln = 1; hear("PY5DEF", "", ":BLN6     :SIX"); is("off", s_set.msgs, 3); s_more.no_bln = 0; keys("99"); is("empty", s_set.msgs, 0); s_set.rule = AL_ALL; s_view = V_LIST; run(9000); }
 
+	/* the phone's position */
+	{ s_alert = 0; s_view = V_LIST; s_set.rule = AL_OFF; s_set.has_pos = 1; s_set.lat = -156677; s_set.lon = -298810; s_more.every = 0; int st = bt_starts; keys("5"); see("asks", 9, "ASKING THE PHONE 15S"); see("says", 10, "START APRS NG GPS"); show("asking the phone"); is("on", bt_scan, 1); is("hears meanwhile", s_on, 1); run(4500); see("counts", 9, "ASKING THE PHONE 10S");
+	PHONE("PP5XYZ", 0, 100000, 100000); run(100); is("another's", s_set.lat, -156677); PHONE("PP5PK", 0, -2650000, -4990000); run(300); see("got it", 10, "POSITION RECEIVED"); is("lat", s_set.lat, -159000); is("lon", s_set.lon, -299400); is("off at once", bt_scan, 0); is("one start", bt_starts - st, 1); is("receives", s_on, 1); keys("0"); see("where it is from", 2, " 2 POSITION  GPS NOW"); show("STATION with the phone"); keys("E");
+	keys("5"); run(16000); see("nobody", 10, "NO PHONE HEARD"); is("off", bt_scan, 0); keys("5"); PHONE("PP5XYZ", 0, 100000, 100000); run(16000); see("another's", 10, "PHONE: ANOTHER CALL"); keys("5"); PHONE("PP5PK", 200, 100000, 100000); run(16000); see("too old", 10, "PHONE: NO POSITION"); is("as it was", s_set.lat, -159000); keys("5"); run(1000); keys("5"); is("stopped by the key", bt_scan, 0); see("says so", 10, "STOPPED");
+	keys("5"); k = sents; keys("1"); run(4000); is("a beacon meanwhile", sents - k, 1); is("on again after it", bt_scan, 1); keys("5");
+	keys("0**8"); see("row", 8, ">8 PHONE GPS OPENING"); see("what", 9, "WHEN THE APP OPENS"); show("RADIO, phone"); keys("8"); see("row", 8, ">8 PHONE GPS BEACONS"); keys("E"); s_more.every = 10; s_list->bcn_sent = 1; s_list->bcn_ms = gAppsUptimeMs; s_ph_last = 0; k = sents; st = bt_starts; run(580000); is("not yet", bt_scan, 0); run(10000); is("a little before", bt_scan, 1); run(25000); is("off", bt_scan, 0); is("one beacon", sents - k, 1); is("one start", bt_starts - st, 1); run(560000); is("none between", bt_starts - st, 1); for (int q = 0; q < 200 && !bt_scan; q++) run(500); PHONE("PP5PK", 0, 100000, 200000); run(40000); is("the second", sents - k, 2); is("with the phone's", strncmp(sent, "=0100.00N/00200.00E", 19), 0); is("off", bt_scan, 0);
+	s_more.every = 1; run(600000); is("each minute", sents - k >= 11 && sents - k <= 13, 1); s_more.every = 0; run(20000); s_more.phone = PH_OPENING; s_list->pos_ms = 0; changed(); run(8000); keys("EE"); if (open_app) { APP_USER.leave(); open_app = false; } fresh(); open_it(); is("asks as it opens", bt_scan, 1); APP_USER.leave(); open_app = false; is("off when it closes", bt_scan, 0); fresh(); open_it(); keys("5"); s_more.phone = PH_KEY; s_list->pos_ms = 0; s_set.lat = -156677; s_set.lon = -298810; changed(); run(8000); }
+	/* miles */
+	{ char o[24]; Packet p; s_view = V_LIST; s_more.miles = 1; for (int q = 1; q <= 999; q++) { char t[8]; sprintf(t, "%d", q); s_set.moved_by = 1; s_page = 1; go(V_KM); for (char *c = t; *c; c++) (void)number_key(KEY_1, *c - '0'); number_key(KEY_ACT_MENU, -1); char w[24]; sprintf(w, "%d.%dMI", q / 10, q % 10); int g = (int)((s_set.moved_by * 1000u + 804u) / 1609u); if (g != q) is(w, g, q); } is("MOVED BY in miles", s_set.moved_by, 1607);
+	s_view = V_SETUP; s_sel_row = 2; see("row", 3, ">3 MOVED BY   99.9MI"); s_set.rule = AL_MOVED; s_sel_row = 0; changed(); see("longest", 9, "NEW OR MOVED 99.9MI"); s_set.rule = AL_OFF; s_view = V_LIST;
+	put_km(o, 1609); is("1.0MI", strcmp(o, "1.0MI"), 0); put_km(o, 0); is("0.0MI", strcmp(o, "0.0MI"), 0); put_km(o, 40234); is("25MI", strcmp(o, "25MI"), 0); put_km(o, 20015000); is("the far side", strcmp(o, "12437M"), 0); for (uint32_t m = 0; m < 20100000; m += 377) { put_km(o, m); if (strlen(o) > 6) { is(o, 1, 0); break; } }
+	memset(&p, 0, sizeof p); put(p.call, "PY5ABC"); p.has_pos = p.has_move = p.has_alt = 1; p.table = '/'; p.code = '>'; p.lat = -159000; p.lon = -299400; p.speed = 100; p.course = 90; p.alt = 1000; s_list->s[0].p = p; s_list->n = 1; s_sel[0] = 0; seal(); keys("M"); show("in miles"); int sp = 0, al = 0; for (int r = 1; r < 10; r++) { sp += !strncmp(scr[r], "62MPH TO ", 9); al += !strcmp(scr[r], "ALTITUDE 3281FT"); } is("MPH", sp, 1); is("feet", al, 1); keys("E"); s_more.miles = 0; s_set.moved_by = 5; s_list->n = 0; seal(); keys("E"); s_view = V_LIST; }
+	/* help */
+	for (int q = 0; q < HELPS; q++) { int l = 1; for (const char *c = HELP[q]; *c; c++) l += *c == '\n'; if (l > 9) is("rows of a help page", l, 9); }
+	{ s_view = V_LIST; keys("H"); see("help", 0, "BEACONS"); for (int q = 0; q < HELPS; q++) { show("help page"); see("foot", 10, "UP/DOWN PAGE    EXIT"); is("no page is empty", scr[8][0] != 0, 1); keys("D"); } see("round", 0, "BEACONS"); keys("H"); see("back", 0, "BEACONS"); see("back", 9, "RX"); keys("0*H"); see("its own", 0, "ALERTS"); keys("E"); see("the same page", 0, "ALERTS"); see("the same page", 1, ">1 BEACONS"); keys("E0"); keys("1****#12H"); see("typing", 0, "TYPING"); keys("345M"); keys("E"); see("what was typed", 3, "PP512_"); keys("EE"); s_view = V_LIST; }
+
 	/* as a mode of the main screen */
 	keys("EE"); if (open_app) { APP_USER.leave(); open_app = false; } s_mode = false; flash_no = 0; s_set.rule = AL_ALL; seal();
 	#define MODE(f) do { fresh(); gAppMode = f; APP_USER.enter(); APP_USER.leave(); gAppMode = 0; } while (0)
@@ -260,7 +286,9 @@ int main(int argc, char **argv)
 	AIR("PY5ABC-9", "!2607.00S/04950.00W>"); GO(20); is("says who", strncmp(said + 4, "PY5ABC-9 ", 9), 0); is("no light for it", notified, nf); GO(2000);
 	AIR("PY5ABC-9", ":PP5PK-7  :IN THE MODE{77"); GO(3000); is("message", strcmp(said, "MSG FROM PY5ABC-9"), 0); is("light", notified - nf, 1); is("no text drawn", strncmp(said, "MSG", 3), 0); GO(5000); is("acked", strcmp(sent, ":PY5ABC-9 :ack77"), 0); is("one", sents - k, 1); is("radio put back", applied > 0, 1); is("mine back", gVfo.freq, 14439000);
 	GO(12000); is("written by itself", saves > was, 1); is("still runs", bg != 0, 1); is("kept", s_set.msgs, had + 1 > (int)MESSAGES ? (int)MESSAGES : had + 1); is("written", s_save, 0);
-	end_bg(); is("let go", s_w == 0 && !s_on, 1); fresh(); open_it(); see("shown when opened", 0, "MSG FOR YOU"); run(600); keys("E"); set_at[1] = 5; keys("E"); see("goes on", 3, ">2 KEEP RECEIVING"); see("where", 5, "SIDE A: 144.390"); puts_n = tuned = 0; keys("E"); is("nothing to change", puts_n + tuned, 0);
+	s_more.phone = PH_BEACONS; s_more.every = 10; s_list->bcn_sent = 1; s_list->bcn_ms = gAppsUptimeMs - 590000u; s_ph_last = 0; GO(1000); is("the mode asks too", bt_scan, 1); PHONE("PP5PK", 1, -2650000, -4990000); GO(500); is("position", strcmp(said, "POSITION RECEIVED"), 0); is("off", bt_scan, 0); is("runs on", bg != 0 && s_on, 1); s_more.every = 0; s_more.phone = PH_KEY; s_list->pos_ms = 0; GO(9000);
+	(void)ph_start(5000); is("on", bt_scan, 1);
+	end_bg(); is("Bluetooth off with the mode", bt_scan, 0); is("let go", s_w == 0 && !s_on, 1); fresh(); open_it(); see("shown when opened", 0, "MSG FOR YOU"); run(600); keys("E"); set_at[1] = 5; keys("E"); see("goes on", 3, ">2 KEEP RECEIVING"); see("where", 5, "SIDE A: 144.390"); puts_n = tuned = 0; keys("E"); is("nothing to change", puts_n + tuned, 0);
 	fresh(); open_it(); keys("E1"); is("stopped", set_at[1], 1); is("closed", open_app, 0); fresh(); open_it(); gVfo.freq = 43000000; keys("ED"); see("chosen", 3, ">2 KEEP"); keys("M"); is("mode on", set_at[1], 5); is("tuned", gVfo.freq, 14439000);
 	set_at[1] = 1; on_channel = true; tuned = 0; fresh(); open_it(); keys("E2"); is("off the channel first", tuned, 1); on_channel = false; fresh(); open_it(); keys("EU"); run(12000); is("by itself", open_app, 0); is("what was marked", set_at[1], 1); fresh(); open_it(); put_refused = "typing"; said[0] = 0; keys("E2"); is("says that it was refused", strcmp(said, "MODE NOT CHANGED"), 0); put_refused = 0;
 	OPT[1][4] = "APRS"; fresh(); open_it(); keys("E"); see("two of that name", 3, "2 NO: TWO APRS APPS"); keys("2"); is("nothing", open_app, 1); keys("E"); OPT[1][4] = "NXDN48";

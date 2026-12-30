@@ -1,0 +1,24 @@
+<resources>
+	<string name="app_name">APRS NG GPS</string>
+	<string name="call">Your callsign, as in the radio</string>
+	<string name="start">Start</string>
+	<string name="stop">Stop</string>
+	<string name="how">How to use it\n\n1. Type your callsign and press Start.\n2. On the radio, in APRS NG, press 5. It says POSITION RECEIVED.\n\nTo have it asked by itself: key 0, page RADIO, row 8 PHONE GPS.\n\nThere is nothing to pair. The app goes on with the screen off, until you press Stop.</string>
+	<string name="privacy">While it runs, the phone announces your callsign and position by Bluetooth, and who is near can read them. Nothing goes to the internet.</string>
+	<string name="st_off">Stopped</string>
+	<string name="st_wait">Looking for the position…</string>
+	<string name="st_wait_more">Under the open sky it is quicker.</string>
+	<string name="st_on">Ready for the radio</string>
+	<string name="st_bt">Bluetooth is off</string>
+	<string name="st_bt_more">Turn on the phone\'s Bluetooth. The app goes on by itself.</string>
+	<string name="st_loc">The location is off</string>
+	<string name="st_loc_more">Turn on the phone\'s location. The app goes on by itself.</string>
+	<string name="st_cannot">This phone cannot do it</string>
+	<string name="st_cannot_more">Its Bluetooth does not let apps announce (error %1$d).</string>
+	<string name="st_perm">A permission is missing</string>
+	<string name="st_perm_more">It needs the precise location and the nearby devices. Allow them in the phone\'s settings for this app.</string>
+	<string name="bad_call">This is not a callsign. Example: PP5ABC</string>
+	<string name="age_s">%1$d s ago</string>
+	<string name="age_m">%1$d min ago</string>
+	<string name="channel">Position for the radio</string>
+</resources>

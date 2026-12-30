@@ -1,0 +1,11 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+	<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+		<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:labelFor="@+id/call" android:text="@string/call" android:textSize="16sp" />
+		<EditText android:id="@id/call" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="textCapCharacters|textNoSuggestions|textVisiblePassword" android:maxLength="9" android:singleLine="true" android:textSize="22sp" android:autofillHints="" />
+		<Button android:id="@+id/go" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:minHeight="60dp" android:textAllCaps="false" android:textSize="20sp" />
+		<TextView android:id="@+id/what" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:accessibilityLiveRegion="polite" android:textSize="22sp" android:textStyle="bold" />
+		<TextView android:id="@+id/more" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:minLines="2" android:textSize="16sp" />
+		<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:lineSpacingMultiplier="1.15" android:text="@string/how" android:textSize="16sp" />
+		<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:lineSpacingMultiplier="1.15" android:text="@string/privacy" android:textSize="14sp" />
+	</LinearLayout>
+</ScrollView>

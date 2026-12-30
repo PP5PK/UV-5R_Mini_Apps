@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 1.0 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 1.1 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -27,10 +27,11 @@ The speaker is silent while the app is open.
 | 3 | write to another callsign or service | | row 3 |
 | 4 | beacons: the station's alert, NORMAL, ALWAYS or NEVER | the same | row 4 |
 | 0 | setup | | |
+| 5 | ask the phone for the position; once more: stop | | row 5 |
 | 7 | level and counters | | row 7 |
 | 8 | twice: delete the one that is marked | the same | row 8 |
 | 9 | twice: delete all in the list | | |
-| A/B | help | | |
+| A/B | help for this screen, in all of them; UP / DOWN for the other pages | the same | the same |
 | EXIT | close the app, see below | back | back |
 
 On the level screen 1 to 4 choose the RX MODE and `*` clears the counters. While typing letters, `#` changes between letters and
@@ -50,7 +51,7 @@ numbers and `*` deletes.
 | | 8 REPLIES | the six quick replies, up to 17 characters each. Left empty, the first text comes back |
 | ALERTS | 1 BEACONS | which beacons give an alert: ALL, NEW, MOVED (new ones too) or OFF |
 | | 2 NEW AFTER | a station is new when it was not heard for this long: 1 to 99 hours, 12 at first |
-| | 3 MOVED BY | how far a station must be from where it was at its last alert: 0.1 to 99.9 km, 0.5 at first |
+| | 3 MOVED BY | how far a station must be from where it was at its last alert: 0.1 to 99.9 km or miles, 0.5 km at first |
 | | 4 OWN BEACON | an alert when a digipeater repeats your own beacon |
 | | 5 CALL LIST | up to 20 callsigns that ALWAYS or NEVER give an alert, whatever row 1 says |
 | | 6 BEACON VIEW | FULL: the whole screen; LINE: the last line of the lists |
@@ -61,8 +62,9 @@ numbers and `*` deletes.
 | | 3 MSG RETRY | how many times a message goes again without an ACK: 0 to 5, 3 at first |
 | | 4 TX DELAY | 200 to 600 ms of flags before the packet, 300 at first |
 | | 5 TX POWER | HIGH or LOW, whatever the main screen has |
-| | 6 LEVEL, COUNTERS | how well it receives |
+| | 6 UNITS | KM: km, km/h and meters; MILES: miles, mph and feet. How well it receives is with key 7 in the lists |
 | | 7 BULLETINS | ON: bulletins go to the messages, see below |
+| | 8 PHONE GPS | when the phone is asked for the position: only with KEY 5, at the OPENING of the app too, or before BEACONS that go by themselves |
 
 A station that does not move needs a beacon no more often than every 30 minutes; every few minutes is for one on the move. The channel is
 shared by all.
@@ -76,6 +78,21 @@ letter drawn over the symbol: key 1. The radio has only capitals, so the line un
 
 In the call list, `PP5ABC` is only that station without an SSID and `PP5ABC*` all that begin so; key 2 changes between the two. What is
 not a whole callsign, such as `PY5`, gets its `*` by itself. An exact callsign wins over one with `*`.
+
+## Position from the phone
+
+The app **APRS NG GPS** for Android 8 or newer, in [android](android), gives the radio your position. There is no APK to download yet: `android/build.sh` makes one. There is nothing to pair:
+
+1. On the phone, type your callsign, press Start and allow what it asks for. It goes on with the screen off, until you press Stop.
+2. On the radio, press 5 in a list. It says `POSITION RECEIVED`.
+
+PHONE GPS in the setup lets the radio ask by itself, when the app opens or before each automatic beacon. The position takes the place of the one typed,
+and POSITION in the setup says `GPS` and its age.
+
+The phone announces your callsign and position by Bluetooth LE four times a second, and the radio only listens, for up to 15 seconds and until it hears
+them. Bluetooth disturbs the reception, so it is off the rest of the time. The radio takes only an announcement with its own callsign,
+whatever the SSID, and a position of the last 3 minutes. Anyone nearby can read the announcement; it is not encrypted. [ng_phone.h](ng_phone.h) has its
+format, for other programs.
 
 ## On the main screen
 
@@ -164,6 +181,8 @@ BAD counts the frames that arrived damaged.
 | `ng_alert.c` | which beacons give an alert |
 | `ng_send.c` | positions and messages to frames and tones |
 | `ng_symbol.c` | the names of the symbols |
+| `ng_phone.c` | the position that a phone announces |
+| `android/` | the app for the phone; `build.sh` makes it, without Android Studio |
 | `tests/` | run on a PC: packets, alerts, the whole receiver, what is sent, the screens and keys, and the version numbers |
 
 ## License

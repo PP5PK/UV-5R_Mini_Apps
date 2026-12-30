@@ -1,0 +1,23 @@
+<resources>
+	<string name="call">Seu indicativo, igual ao do rádio</string>
+	<string name="start">Iniciar</string>
+	<string name="stop">Parar</string>
+	<string name="how">Como usar\n\n1. Digite o seu indicativo e toque em Iniciar.\n2. No rádio, no APRS NG, aperte 5. Aparece POSITION RECEIVED.\n\nPara o rádio pedir sozinho: tecla 0, página RADIO, linha 8 PHONE GPS.\n\nNão precisa parear nada. O app continua com a tela desligada, até você tocar em Parar.</string>
+	<string name="privacy">Enquanto está ligado, o celular anuncia o seu indicativo e a sua posição por Bluetooth, e quem estiver perto pode ler. Nada vai para a internet.</string>
+	<string name="st_off">Parado</string>
+	<string name="st_wait">Procurando a posição…</string>
+	<string name="st_wait_more">Ao ar livre é mais rápido.</string>
+	<string name="st_on">Pronto para o rádio</string>
+	<string name="st_bt">O Bluetooth está desligado</string>
+	<string name="st_bt_more">Ligue o Bluetooth do celular. O app continua sozinho.</string>
+	<string name="st_loc">A localização está desligada</string>
+	<string name="st_loc_more">Ligue a localização do celular. O app continua sozinho.</string>
+	<string name="st_cannot">Este celular não consegue</string>
+	<string name="st_cannot_more">O Bluetooth dele não deixa os apps anunciarem (erro %1$d).</string>
+	<string name="st_perm">Falta uma permissão</string>
+	<string name="st_perm_more">O app precisa da localização precisa e dos dispositivos próximos. Permita nas configurações do celular para este app.</string>
+	<string name="bad_call">Isto não é um indicativo. Exemplo: PP5ABC</string>
+	<string name="age_s">há %1$d s</string>
+	<string name="age_m">há %1$d min</string>
+	<string name="channel">Posição para o rádio</string>
+</resources>
