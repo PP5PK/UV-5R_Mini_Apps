@@ -12,7 +12,7 @@
 #include "ng_hdlc.h"
 #include "ng_packet.h"
 
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.2"
 #define APP_SYSTEM  "1.0.29"
 #define APP_NEEDS   "SYS_Feature"
 #define APP_BT      1                    /* so that the system leaves Bluetooth alone while the app is open: see bt_quiet() */
