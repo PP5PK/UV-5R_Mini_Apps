@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 0.3 receives: a list of the stations heard, with distance, direction, speed and text. It does not transmit yet. It decodes
+Version 0.4 receives: a list of the stations heard, with distance, direction, speed and text. It does not transmit yet. It decodes
 the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **Turn BLUETOOTH off in the radio's menu.** The system's Bluetooth link takes audio samples away, and few packets are left.

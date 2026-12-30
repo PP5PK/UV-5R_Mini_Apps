@@ -16,9 +16,10 @@
 #include "ng_hdlc.h"
 #include "ng_packet.h"
 
-#define APP_VERSION "0.3"
-#define APP_SYSTEM  "1.0.29"
-#define APP_NEEDS   "SYS_Feature"
+#define APP_VERSION "0.4"
+/* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
+ * name came with 1.0.29. */
+#define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
 #define APP_BT      1                    /* so that the system leaves Bluetooth alone while the app is open: see bt_quiet() */
 
 extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
