@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 1.1 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 1.2 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -16,6 +16,8 @@ phone or PC is connected, and not as a mode of the main screen.
 The speaker is silent while the app is open.
 
 ## Keys
+
+In both lists the one that is marked is at the top in large letters, and under the line are those that follow it.
 
 | Key | Beacons and messages | A station | Setup |
 | --- | --- | --- | --- |
@@ -143,7 +145,9 @@ What is marked, at first how it is now, happens with EXIT, MENU or after 10 seco
 
 ## Alerts and messages
 
-An alert turns the screen on and blinks the green LED three times. Messages for you always give one, also from a station with NEVER.
+An alert turns the screen on and blinks the green LED three times. It has the callsign in large letters and, for a beacon, the distance, the text and
+the digipeater or IGate that it came through. MENU opens the station or answers the message, any other key closes it, and the bar at the bottom is
+the time it still has. Messages for you always give one, also from a station with NEVER.
 It waits while you type. Closed with a key, a message is READ; when its time runs out it stays NEW.
 
 A message without its ACK when the app closes goes on when you open it again.

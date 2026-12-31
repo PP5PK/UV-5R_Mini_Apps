@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "1.1",
+  "version": "1.2",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: a list of the stations heard, messages with ACKs, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. It transmits ACKs by itself, and beacons if you turn them on. Turn BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: your position from an Android phone, with the app APRS NG GPS and nothing to pair: key 5, when the app opens or before each beacon. New: help for every screen with A/B. New: distances in km or miles",
+  "news": "New look: callsigns in large letters in the alerts, the lists and what you open, and a beacon says which digipeater or IGate it came through",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
