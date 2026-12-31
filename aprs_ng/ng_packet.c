@@ -555,3 +555,70 @@ void pk_to_grid(char out[7], int32_t lat, int32_t lon)
 #ifdef __clang__
 #pragma clang attribute pop
 #endif
+
+static int three(const char *t)             /* exactly these three digits, or -1 */
+{
+	for (unsigned i = 0; i < 3u; i++)
+		if (!digit((uint8_t)t[i]))
+			return -1;
+	return (int)number((const uint8_t *)t, 3);
+}
+
+static const char *pk_freq(const char *t, uint32_t skip, uint32_t *f)   /* the first one in t: what follows it, 0 if none */
+{
+	for (const char *s = t; *s; s++) {
+		const char *e = s + 4;
+		uint32_t k = 10000u;
+
+		if (three(s) < 0 || (s[3] != '.' && s[3] != ',') || !digit((uint8_t)s[4]) || !digit((uint8_t)s[5]))
+			continue;
+		if (s > t && (digit((uint8_t)s[-1]) || s[-1] == '.'))
+			continue;
+		*f = (uint32_t)three(s) * 100000u;
+		for (; digit((uint8_t)*e) && k; e++, k /= 10u)
+			*f += (uint32_t)(*e - '0') * k;
+		if (digit((uint8_t)*e) || (*e == '.' && digit((uint8_t)e[1])))
+			continue;
+		if (e == s + 7 && (e[-1] == '2' || e[-1] == '7'))
+			*f += 50u;                   /* 146.512 is 146.5125 */
+		if (*f != skip && ((*f >= 13600000u && *f <= 17400000u) || (*f >= 40000000u && *f <= 48000000u)))
+			return e;
+	}
+	return 0;
+}
+
+int pk_qsy(const Packet *p, uint32_t skip, PkQsy *q)
+{
+	const char *e = p->kind == PK_OBJECT ? pk_freq(p->call, skip, &q->rx) : 0;
+
+	q->tx = q->tone = q->both = 0;
+	if (e)
+		e = p->text;
+	else {
+		if (!(e = pk_freq(p->text, skip, &q->rx)))
+			return 0;
+		while (*e == ' ')
+			e++;
+		if (e[0] != 'M' || e[1] != 'H' || e[2] != 'Z')
+			return 1;                    /* free text: what follows may be anything */
+		e += 3;
+	}
+	for (;;) {                               /* T088 or C088, +060 or -060; others with three digits are left out */
+		int v;
+		char c;
+
+		while (*e == ' ')
+			e++;
+		c = *e;
+		if (!c || (v = three(e + 1)) < 0 || digit((uint8_t)e[4]))
+			return 1;
+		if (c == '+' || c == '-')
+			q->tx = c == '+' ? q->rx + (uint32_t)v * 1000u : q->rx - (uint32_t)v * 1000u;
+		else if ((c == 'T' || c == 'C') && v >= 67 && v <= 254) {
+			q->tone = (uint8_t)v;
+			q->both = c == 'C';
+		} else if (c != 'D' && c != 'T')
+			return 1;
+		e += 4;
+	}
+}

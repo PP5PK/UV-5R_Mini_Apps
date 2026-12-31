@@ -22,9 +22,10 @@
 #include "ng_symbol.h"
 #include "ng_phone.h"
 #include "app/menu.h"
+#include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.9"
+#define APP_VERSION "1.10"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -194,6 +195,9 @@ static bool     s_mode;                  /* no screen of its own: a mode of the 
 static uint8_t  s_sym;                   /* the symbol marked in the list, and the overlay for it, 0: none */
 static char     s_overlay;
 static int      s_mod_id, s_mod_ng;      /* MODULATION in the radio's menu, -1 not found, and our place among its choices */
+static int      s_mod_row;               /* MODULATION, also when our mode is not to be told */
+static bool     s_held;                  /* the system waits with writing its settings */
+static bool     s_go;                    /* key 6 twice: to the other side as it closes */
 static bool     s_mod_two;               /* an older APRS app offers a mode of the same name */
 static bool     s_mod_on, s_keep;        /* the selected side has our mode; it shall have it after closing */
 static bool     s_leave_set;             /* set MODULATION so in leave() */
@@ -504,6 +508,7 @@ static void mark(int i)
 }
 
 static bool deleting(void) { return s_del_ms && gAppsUptimeMs - s_del_ms < 5000u; }
+static bool going(void) { return deleting() && s_del_key == 6u; }   /* key 6 once */
 static void drop_msg(unsigned at, bool keep_out);
 static void go(uint8_t view);
 static unsigned bcn_secs(void) { return BCN_S[s_set.bcn_time & ~TIME_10]; }
@@ -1299,12 +1304,31 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 	}
 }
 
+static bool qsy_line(unsigned r)             /* the frequency that the marked one gives */
+{
+	PkQsy q;
+
+	if (!s_list->n || !pk_qsy(&s_list->s[marked()].p, s_set.freq, &q))
+		return false;
+	put_freq(put(L(r), "6 QSY "), q.rx);
+	if (going()) {
+		char *o = put(L(r), "6 AGAIN: GO TO ");
+
+		*o++ = APP_Side() == 'A' ? 'B' : 'A';
+		*o = 0;
+	}
+	ink((int)r, COLOR_ACCENT);
+	return true;
+}
+
 /* the last three rows of both lists */
 static void draw_foot(const char *keys)
 {
 	unsigned n = unread();
 
-	if (n && s_view == V_LIST) {
+	if (s_view == V_LIST && (!n || going()) && qsy_line(7))
+		;
+	else if (n && s_view == V_LIST) {
 		put(put_n(L(7), n), " NEW MSG: KEY *");
 		ink(7, COLOR_ACCENT);
 	} else if (!s_set.has_pos && s_list->n && s_view == V_LIST) {
@@ -1317,7 +1341,7 @@ static void draw_foot(const char *keys)
 		ink(7, can_beacon() ? COLOR_DIM : COLOR_WARN);
 	}
 	say_state(8);
-	tell(9, s_note ? s_w->note : keys, s_note ? deleting() ? COLOR_WARN : COLOR_ACCENT : COLOR_DIM);
+	tell(9, s_note ? s_w->note : keys, s_note ? deleting() && !going() ? COLOR_WARN : COLOR_ACCENT : COLOR_DIM);
 }
 
 static uint8_t scrolled(uint8_t top, unsigned sel, unsigned rows)
@@ -1582,9 +1606,9 @@ static void draw_station(void)
 	if (!s_list->n)
 		return;
 	put_age(L(-1), s->ms);
-	draw_packet(&s->p, 0, 8);
+	draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
-	tell(9, deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", deleting() ? COLOR_WARN : COLOR_DIM);
+	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
 }
 
 static void draw_alert(void)                 /* no keys on it: any closes it, MENU opens or answers */
@@ -1940,9 +1964,9 @@ static void draw_level(void)
 }
 
 static const char HELP[] =
-	"UP/DN PICK MENU OPEN\n* TO THE MESSAGES\n1 SEND MY BEACON\n2 WRITE TO THIS ONE\n3 WRITE TO ANOTHER\n4 ALERT FOR THIS ONE\n5 POSITION BY PHONE\n"
+	"UP/DN PICK MENU OPEN\n* TO THE MESSAGES\n1 SEND MY BEACON\n2 WRITE  3 TO OTHERS\n4 ALERT FOR THIS ONE\n5 POSITION BY PHONE\n6 QSY ON OTHER SIDE\n"
 	"8 DELETE  9 ALL\n0 SETUP   7 LEVEL\f"
-	"WHAT IT SENT LAST.\n4 WHEN IT IS HEARD:\n NORMAL AS THE SETUP\n ALWAYS AN ALERT\n NEVER AN ALERT\n2 WRITE TO IT\n8 DELETE IT\nUP/DOWN THE NEXT ONE\nNEW: MENU OPENS IT\f"
+	"4 WHEN IT IS HEARD:\n NORMAL AS THE SETUP\n ALWAYS AN ALERT\n NEVER AN ALERT\n2 WRITE  8 DELETE IT\n6 QSY: OTHER SIDE,\n 6 AGAIN: GO THERE\nUP/DOWN THE NEXT ONE\nNEW: MENU OPENS IT\f"
 	"MENU OPEN  2 ANSWER\nWAIT  NOT SENT YET\nSENT  NO ACK YET\nACKED IT ARRIVED\nNOACK NOBODY ANSWERS\nREJ   IT WAS REFUSED\nBLN   A BULLETIN\n"
 	"8 DELETE  9 ALL\n* TO THE BEACONS\f"
 	"MENU ANSWER IT, OR\n SEND IT AGAIN AFTER\n NOACK\nANSWERS: 1-6 SEND A\n READY ONE, 7 WRITES\n YOUR OWN\n8 DELETE IT\nUP/DOWN THE NEXT ONE\nNEW: MENU ANSWERS IT\f"
@@ -2992,8 +3016,11 @@ static void alert_key(KEY_Code_t k)
 /* ---- the radio's own menu */
 static const MenuFeature_t *menu(void) { return (const MenuFeature_t *)SYS_Feature(SYS_FEATURE_MENU, 1); }
 
-/* The list setting of that name; or with name 0 MODULATION, whatever the language: AUTO, FM, AM, USB, then the modes of the apps
- * (the keys' lists have the apps' names too). ng then gets our place in it. -1: not there. */
+static bool one_letter(const char *t) { return t[0] && !t[1]; }
+
+/* The list setting of that name; with "" the one of the sides A and B; or with name 0 MODULATION, whatever the
+ * language: AUTO, FM, AM, USB, then the modes of the apps (the keys' lists have the apps' names too). ng then gets our place in it.
+ * -1: not there. */
 static int menu_row(const char *name, int *ng)
 {
 	const MenuFeature_t *m = menu();
@@ -3006,13 +3033,14 @@ static int menu_row(const char *name, int *ng)
 			if (!m->get(id, &r) || r.kind != SETK_LIST)
 				continue;
 			if (name) {
-				if (same(r.name, name))
+				if (*name ? same(r.name, name) : r.a == 2 && one_letter(m->option(id, 0, t)) && one_letter(m->option(id, 1, t)))
 					return id;
 				continue;
 			}
 			if (r.a < 5 || !same(m->option(id, 1, t), "FM") || !same(m->option(id, 3, t), "USB"))
 				continue;
 			*ng = 0;
+			s_mod_row = id;
 			for (int k = 4; k < r.a; k++)
 				if (same(m->option(id, k, t), MODE_TEXT)) {
 					s_mod_two = *ng != 0;
@@ -3029,6 +3057,7 @@ static int menu_row(const char *name, int *ng)
 static void mode_look(void)
 {
 	s_mod_on = s_mod_two = false;
+	s_mod_row = -1;
 	s_mod_id = menu_row(0, &s_mod_ng);
 }
 
@@ -3052,6 +3081,78 @@ static void mode_set(void)
 	put_n(t, s_keep ? (uint32_t)s_mod_ng : 1u);  /* 1: FM */
 	if (!ok || m->put(s_mod_id, t))
 		APP_ModeSay("MODE NOT CHANGED", COLOR_WARN);
+}
+
+/* ---- the frequency of a beacon on the other side */
+static bool other_side(void)                 /* as the radio's key A/B does it; the receiver must be the system's */
+{
+	const MenuFeature_t *m = menu();
+	int id = menu_row("", 0);
+
+	return id >= 0 && !m->put(id, APP_Side() == 'A' ? "1" : "0");
+}
+
+/* The other side's VFO to q, simplex or as a repeater, in FM. A memory channel shown there stays as it is. Then back to this side. */
+static bool qsy(const PkQsy *q)
+{
+	bool ok;
+
+	listen_stop();
+	RADIO_ProbeEnd();
+	s_held = true;
+	APP_HoldSaves(true);                     /* until it closes: writing would cost packets */
+	ok = other_side();
+	if (ok) {
+		ok = APP_CopySave(q->rx, q->tone ? TONE_FromCtcss(q->tone * 10u + 4u) : 0, -1);   /* 088: 88.5 */
+		if (ok) {
+			mode_look();
+			if (s_mod_row >= 0)
+				(void)menu()->put(s_mod_row, "1");   /* no app's mode there */
+			gVfo.mod = MOD_FM;
+			gVfo.narrow = gVfo.wfm = false;
+			gVfo.tx_freq = q->tx;
+			if (!q->both)
+				gVfo.rx_tone = 0;
+		}
+		ok = other_side() && ok;
+	}
+	RADIO_ProbeBegin();
+	listen_start();
+	return ok;
+}
+
+static AppsResult_t qsy_key(void)
+{
+	char t[22], *o = t;
+	PkQsy q;
+
+	if (going()) {
+		s_go = true;
+		s_leave_set = false;                 /* this side stays as it is */
+		return APPS_EXIT;
+	}
+	s_del_ms = 0;
+	if (!s_list->n)
+		return APPS_STAY;
+	mark(marked());                          /* one heard now does not take its place */
+	if (!pk_qsy(&s_list->s[marked()].p, s_set.freq, &q)) {
+		note("NO FREQUENCY IN IT");
+		return APPS_STAY;
+	}
+	if (!qsy(&q)) {
+		note("NOT POSSIBLE NOW");
+		return APPS_STAY;
+	}
+	*o++ = APP_Side() == 'A' ? 'B' : 'A';
+	o = put_freq(put(o, " "), q.rx);
+	if (q.tone)
+		o = put_n(put(o, q.both ? " C" : " T"), q.tone);
+	if (q.tx)
+		put_n(put(o, q.tx > q.rx ? " +" : " -"), (q.tx > q.rx ? q.tx - q.rx : q.rx - q.tx) / 100u);
+	note(t);
+	s_del_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
+	s_del_key = 6;
+	return APPS_STAY;
 }
 
 static AppsResult_t list_key(KEY_Code_t k, int d)   /* the keys that both lists have */
@@ -3121,6 +3222,8 @@ static AppsResult_t key(KEY_Code_t k)
 		delete_key(d);
 		return APPS_STAY;
 	}
+	if (d == 6 && (s_view == V_LIST || s_view == V_STATION))
+		return qsy_key();
 	if (s_del_ms)
 		s_note = false;
 	s_del_ms = 0;
@@ -3529,8 +3632,12 @@ static void leave(void)
 	seal();                                  /* what the flash did not take goes on from here the next time */
 	BK4819_WriteRegister(0x2Bu, s_keep2b);
 	RADIO_ProbeEnd();
+	if (s_held)
+		APP_HoldSaves(false);
 	if (s_leave_set)
 		mode_set();
+	if (s_go)
+		(void)other_side();
 	release();
 	if (s_bt_off)
 		BT_Init(0);                          /* last: a heap of Bluetooth's goes with it */
@@ -3569,6 +3676,7 @@ USER_APP_RX("APRS NG", enter, key, tick, leave,
 	"3  WRITE TO\n"
 	"4  ALERT RULE\n"
 	"5  PHONE GPS\n"
+	"6  QSY\n"
 	"7  LEVEL\n"
 	"X2 8  DELETE\n"
 	"X2 9  DELETE ALL\n"

@@ -33,6 +33,14 @@ typedef struct {                         /* what a message says, with PK_MESSAGE
 /* f: a frame without its FCS. 0: not an APRS packet. */
 int  pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m);
 
+/* The frequency that a beacon gives to talk on: "146.520MHz T088 +060" as in the APRS frequency specification, also as the name of an
+ * object; or in free text, "QRV 146.520". Frequencies in 10 Hz. 0: none, or only skip. */
+typedef struct {
+	uint32_t rx, tx;                     /* tx: 0 if it is the same */
+	uint8_t  tone, both;                 /* CTCSS, the whole Hz, 0: none; both: on receive too */
+} PkQsy;
+int  pk_qsy(const Packet *p, uint32_t skip, PkQsy *q);
+
 /* m between two positions, and which way b is from a: 0 north, 1 northeast ... 7 northwest */
 uint32_t pk_distance(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2, unsigned *way);
 extern const char PK_WAYS[8][10];

@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "1.9",
+  "version": "1.10",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: the stations heard, messages with ACKs, bulletins, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. The position is typed or comes from an Android phone. It transmits ACKs by itself, and beacons if you turn them on. Keep BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "Correction: back to the reception of 1.4, before the beep, as packets were lost since then. The colors of the lists stay. QSY with key 6 is out for now, until it is tested by itself",
+  "news": "New: when a beacon gives a frequency (146.520MHz, or QRV 146.520 in its text), key 6 tunes the other side to it, with tone and shift; 6 again closes the app and goes there",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",

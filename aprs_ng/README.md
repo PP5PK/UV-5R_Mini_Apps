@@ -10,11 +10,12 @@ the radio.
 - Stations heard, with distance, direction, speed, altitude, text, and the digipeater or IGate that they came through
 - Messages with ACKs, repeats and quick replies, and bulletins
 - Your own beacon, by hand or by itself, with any APRS symbol and path
+- QSY: the frequency that a beacon gives, on the other side of the radio with one key
 - Alerts for messages and, by your own rules, for beacons
 - Your position typed, as a grid locator, or from an Android phone
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.9, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.10, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -26,8 +27,8 @@ This is version 1.9, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the 
 > says so as it opens: key 1 turns it off in the menu, key 2 leaves it on. The app stops the link while it is open, but not when a phone or PC is
 > connected, and not as a mode of the main screen.
 
-**Contents:** [First steps](#first-steps) | [Keys](#keys) | [Messages](#messages) | [Beacons and alerts](#beacons-and-alerts) | [Setup](#setup) |
-[Position from the phone](#position-from-the-phone) | [Closing](#closing) | [On the main screen](#on-the-main-screen) | [Reception](#reception) |
+**Contents:** [First steps](#first-steps) | [Keys](#keys) | [Messages](#messages) | [Beacons and alerts](#beacons-and-alerts) | [QSY](#qsy) |
+[Setup](#setup) | [Position from the phone](#position-from-the-phone) | [Closing](#closing) | [On the main screen](#on-the-main-screen) | [Reception](#reception) |
 [For developers](#for-developers)
 
 ## First steps
@@ -52,6 +53,7 @@ A/B explains the screen that is on.
 | 3 | write to another callsign or service |
 | 4 | the station's alert: NORMAL, ALWAYS or NEVER. Only in the beacons |
 | 5 | ask the phone for the position; once more: stop |
+| 6 | tune the other side to the frequency that the beacon gives; once more: go there, see [QSY](#qsy). Only in the beacons |
 | 7 | how well it receives, see [Reception](#reception) |
 | 8, twice | delete the one that is marked |
 | 9, twice | delete all in the list |
@@ -62,7 +64,7 @@ The marked one is at the top in large letters, and under the line are those that
 
 | Where | Keys |
 | --- | --- |
-| An open station | UP / DOWN the next one, and 2, 4 and 8 as in the list |
+| An open station | UP / DOWN the next one, and 2, 4, 6 and 8 as in the list |
 | An open message | UP / DOWN the next one, MENU to answer it or send it again, 8 as in the list |
 | Setup | UP / DOWN and MENU, or the number of the row; `*` for the next page |
 | While you type | `#` changes between letters and numbers, `*` deletes, MENU is OK, EXIT gives up. In letters, key 0 is the space and key 1 has the signs |
@@ -118,6 +120,28 @@ exact callsign wins over one with `*`.
 
 **Your own beacon.** A station that does not move needs one no more often than every 30 minutes; every few minutes is for one on the move. The channel is
 shared by all.
+
+## QSY
+
+When the marked station gives a frequency to talk on, the list and the open station show it, such as `6 QSY 146.520`.
+
+1. Key 6 tunes the side that is not in use, A or B, and says so: `B 146.610 T88 -600`. The app stays open; it does not receive for the moment
+   that this takes.
+2. Key 6 again within 5 seconds closes the app with that side selected, ready for PTT. The app itself never transmits there.
+
+| In the beacon | What is set |
+| --- | --- |
+| `146.520MHz` | the frequency, simplex |
+| `146.610MHz T088 -060` | also the tone, 88.5 Hz on transmit, and the shift, -600 kHz |
+| `146.610MHz C088 -060` | the tone on receive too |
+| an object named `146.61-R`, with `T088 -060` | the same as a repeater |
+| `QRV 146.520` or `QRV 146,520` in any text | only the frequency, simplex and without a tone |
+
+- It takes 136 to 174 and 400 to 480 MHz, with two decimals or more, and passes over the APRS frequency of the setup.
+- The other side goes to its VFO, in wide FM. A memory channel shown there stays as it is.
+- DCS codes and narrow FM are not set.
+- The radio has one receiver: no APRS is received while you are on the other side. If APRS was on as a mode of the main screen, it goes on when you
+  come back to its side with A/B.
 
 ## Setup
 
