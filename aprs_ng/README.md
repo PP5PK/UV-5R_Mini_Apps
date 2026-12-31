@@ -15,7 +15,7 @@ the radio.
 - Your position typed, as a grid locator, or from an Android phone
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.10, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.11, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -65,7 +65,7 @@ The marked one is at the top in large letters, and under the line are those that
 | Where | Keys |
 | --- | --- |
 | An open station | UP / DOWN the next one, and 2, 4, 6 and 8 as in the list |
-| An open message | UP / DOWN the next one, MENU to answer it or send it again, 8 as in the list |
+| An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 8 as in the list |
 | Setup | UP / DOWN and MENU, or the number of the row; `*` for the next page |
 | While you type | `#` changes between letters and numbers, `*` deletes, MENU is OK, EXIT gives up. In letters, key 0 is the space and key 1 has the signs |
 
@@ -73,8 +73,9 @@ The bottom row of each screen says what its main keys do. A/B gives help everywh
 
 ## Messages
 
-MENU on a message received, and key 2 or 3 in the lists, open the quick replies: 1 to 6 sends one, 7 or MENU writes your own text, and UP / DOWN pick
-another row. Received and sent ones are in the same list, and both the color and the words say how each stands:
+MENU on a message received, and key 2 or 3 in the lists, open the answers: 1 or MENU writes your own text, 2 to 7 sends one of the six quick replies,
+and UP / DOWN pick another row. Key 2 on the alert of a new message, or on an open message, goes to your own text at once; EXIT there leads to the
+answers. Received and sent ones are in the same list, and both the color and the words say how each stands:
 
 | Marked | Under the line | Color | What it means |
 | --- | --- | --- | --- |
@@ -108,7 +109,8 @@ one of yours that still waits for its ACK is not sent again. A deleted station c
 An alert turns the screen on and blinks the green LED three times. It has the callsign in large letters and, for a beacon, the distance, the text and
 the digipeater or IGate that it came through.
 
-- MENU opens the station or answers the message; any other key closes the alert.
+- MENU opens the station or the answers to the message, and key 2 writes your own answer at once; any other key closes the alert.
+  With MSG TIME at HOLD these keys are on the screen.
 - The bar at the bottom is the time it still has; with MSG TIME at HOLD there is none.
 - A message closed with a key is READ; when its time runs out it stays NEW.
 - Messages for you always give an alert, also from a station with NEVER.

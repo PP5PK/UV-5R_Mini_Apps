@@ -25,7 +25,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.10"
+#define APP_VERSION "1.11"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1518,7 +1518,7 @@ static void draw_msg(void)
 		r = 4;
 	}
 	(void)wrap(r, 8, m->text);
-	tell(8, deleting() ? "8 AGAIN: DELETE IT" : "8 DELETE", deleting() ? COLOR_WARN : COLOR_DIM);
+	tell(8, deleting() ? "8 AGAIN: DELETE IT" : "2 WRITE  8 DELETE", deleting() ? COLOR_WARN : COLOR_DIM);
 	tell(9, !(m->flags & M_OUT) ? "MENU REPLY|EXIT BACK" : m->flags & (M_LOST | M_REJ) ? "MENU RESEND | EXIT" : "UP/DN NEXT|EXIT BACK", COLOR_DIM);
 }
 
@@ -1611,7 +1611,9 @@ static void draw_station(void)
 	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
 }
 
-static void draw_alert(void)                 /* no keys on it: any closes it, MENU opens or answers */
+static bool stays(void) { return s_alert == A_MSG && !msg_secs(); }   /* HOLD */
+
+static void draw_alert(void)                 /* any key closes it, MENU opens or answers; they are on it only if it stays */
 {
 	unsigned n = 0;
 	const Msg *m = &s_list->v.msgs[s_al_msg];
@@ -1622,7 +1624,15 @@ static void draw_alert(void)                 /* no keys on it: any closes it, ME
 		(void)wrap(4, 9, m->text);
 		for (unsigned i = 0; i < s_set.msgs; i++)
 			n += !(s_list->v.msgs[i].flags & M_SHOWN);
-		if (n) {
+		if (stays()) {
+			if (n) {
+				char b[9];
+
+				put(put_n(b, n), " MORE");
+				put_right(L(0) + 12, b, 8);
+			}
+			tell(9, "2 WRITE | MENU REPLY", COLOR_DIM);
+		} else if (n) {
 			put(put_n(L(9), n), " MORE AFTER THIS");
 			ink(9, COLOR_DIM);
 		}
@@ -1817,10 +1827,10 @@ static void draw_replies(void)
 {
 	bool edit = s_view == V_REPLIES;
 
-	for (unsigned r = 0; r < REPLIES + !edit; r++) {     /* the row after them: a text of one's own */
+	for (unsigned r = 0; r < REPLIES + !edit; r++) {     /* before them, if it is to answer: a text of one's own */
 		char *o = put(L(r), r == s_reply ? ">" : " ");
 
-		put(put(put_n(o, r + 1u), " "), r < REPLIES ? s_tx.reply[r] : "WRITE A MESSAGE");
+		put(put(put_n(o, r + 1u), " "), edit ? s_tx.reply[r] : r ? s_tx.reply[r - 1u] : "WRITE A MESSAGE");
 		ink((int)r, r == s_reply ? COLOR_RX : COLOR_TEXT);
 	}
 	tell(9, edit ? "MENU CHANGE | EXIT" : "MENU PICK|EXIT BACK", COLOR_DIM);
@@ -1969,7 +1979,7 @@ static const char HELP[] =
 	"4 WHEN IT IS HEARD:\n NORMAL AS THE SETUP\n ALWAYS AN ALERT\n NEVER AN ALERT\n2 WRITE  8 DELETE IT\n6 QSY: OTHER SIDE,\n 6 AGAIN: GO THERE\nUP/DOWN THE NEXT ONE\nNEW: MENU OPENS IT\f"
 	"MENU OPEN  2 ANSWER\nWAIT  NOT SENT YET\nSENT  NO ACK YET\nACKED IT ARRIVED\nNOACK NOBODY ANSWERS\nREJ   IT WAS REFUSED\nBLN   A BULLETIN\n"
 	"8 DELETE  9 ALL\n* TO THE BEACONS\f"
-	"MENU ANSWER IT, OR\n SEND IT AGAIN AFTER\n NOACK\nANSWERS: 1-6 SEND A\n READY ONE, 7 WRITES\n YOUR OWN\n8 DELETE IT\nUP/DOWN THE NEXT ONE\nNEW: MENU ANSWERS IT\f"
+	"MENU ANSWER IT, OR\n SEND IT AGAIN AFTER\n NOACK\n2 WRITE AT ONCE\nANSWERS: 1 YOUR OWN,\n 2-7 A READY ONE\n8 DELETE IT\nUP/DOWN THE NEXT ONE\nNEW: MENU AND 2 TOO\f"
 	"2-9 LETTERS: AGAIN\n FOR THE NEXT ONE\n0 SPACE  1 SIGNS\n# LETTERS OR NUMBERS\n* DELETES\nUP/DOWN CHANGE THE\n LAST ONE\nMENU OK  EXIT BACK\f"
 	"* TO THE NEXT PAGE\n2 POSITION, DEGREES\n3 OR AS A LOCATOR\n4 YOUR MAP SYMBOL\n5 TEXT IN THE BEACON\n6 BEACON: MINUTES,\n 0 ONLY BY KEY 1\n"
 	"7 PATH: DIGIPEATERS\n8 THE READY ANSWERS\f"
@@ -2229,7 +2239,7 @@ static void draw(bool full)
 			left--;
 			continue;
 		}
-		if (r == 10u && !s_alert && s_w->color[r] == COLOR_DIM)
+		if (r == 10u && (!s_alert || stays()) && s_w->color[r] == COLOR_DIM)
 			draw_keys(s_w->line[r]);
 		else if (r != s_big + 1u || !s_big)
 			Print((int)r - 1, s_w->line[r], s_w->color[r]);
@@ -2649,7 +2659,7 @@ static void write_to(const char *call)
 		return;
 	}
 	put(s_w->to, call);
-	s_reply = REPLIES;                       /* MENU once more: write */
+	s_reply = 0;                             /* MENU once more: write */
 	go(V_REPLY);
 }
 
@@ -2853,7 +2863,7 @@ static void text_key(KEY_Code_t k)
 		t[--n] = 0;
 	if (s_view == V_TO && n >= 2u) {         /* also a service, such as SMSGTE */
 		put(s_w->to, t);
-		s_reply = REPLIES;
+		s_reply = 0;
 		go(V_REPLY);
 		return;
 	}
@@ -2993,6 +3003,13 @@ __attribute__((noinline)) static uint8_t step(KEY_Code_t k, unsigned at, unsigne
 	return (uint8_t)(k == KEY_ACT_UP ? (at ? at - 1u : n - 1u) : at + 1u < n ? at + 1u : 0u);
 }
 
+static void write_now(void)                  /* the message that is open: a text of one's own at once, without the ready ones */
+{
+	write_to(s_list->v.msgs[s_msg].call);
+	if (s_view == V_REPLY)                   /* there is a callsign to send with */
+		type_text(V_TEXT, "");
+}
+
 static void alert_key(KEY_Code_t k)
 {
 	uint8_t was = s_alert;
@@ -3002,10 +3019,13 @@ static void alert_key(KEY_Code_t k)
 	alert_end();
 	if (was == A_MSG) {
 		read_msg(s_al_msg);
-		if (k == KEY_ACT_MENU) {
+		if (k == KEY_ACT_MENU || k == KEY_2) {
 			s_msg = s_al_msg;
 			s_view = V_MSG;                  /* EXIT from the replies: the message */
-			write_to(s_list->v.msgs[s_msg].call);
+			if (k == KEY_2)
+				write_now();
+			else
+				write_to(s_list->v.msgs[s_msg].call);
 		}
 	} else if (was == A_BEACON && k == KEY_ACT_MENU && find(s_w->al.call) >= 0) {
 		mark(find(s_w->al.call));
@@ -3303,6 +3323,8 @@ static AppsResult_t key(KEY_Code_t k)
 			s_full = true;
 		} else if (k == KEY_ACT_EXIT)
 			go(V_MSGS);
+		else if (d == 2)
+			write_now();
 		else if (k == KEY_ACT_MENU) {
 			Msg *m = &s_list->v.msgs[s_msg];
 
@@ -3324,10 +3346,10 @@ static AppsResult_t key(KEY_Code_t k)
 			s_reply = step(k, s_reply, REPLIES + 1u);
 		else if (k == KEY_ACT_MENU || (d >= 1 && d <= (int)REPLIES + 1)) {
 			s_reply = d >= 1 ? (uint8_t)(d - 1) : s_reply;
-			if (s_reply == REPLIES)
+			if (!s_reply)
 				type_text(V_TEXT, "");
 			else {
-				send_text(s_w->to, s_tx.reply[s_reply]);
+				send_text(s_w->to, s_tx.reply[s_reply - 1u]);
 				go(V_MSGS);
 			}
 		}
