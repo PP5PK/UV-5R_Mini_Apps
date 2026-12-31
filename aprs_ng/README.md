@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 1.4. It decodes the receiver's own audio, inside the radio, so there is no wire to solder, and works in the app or as a mode of the main
+Version 1.5. It decodes the receiver's own audio, inside the radio, so there is no wire to solder, and works in the app or as a mode of the main
 screen:
 
 - the stations heard, with distance, direction, speed, altitude, text, and the digipeater or IGate that they came through
@@ -21,7 +21,7 @@ limits apply. Its packets have `APZNG` as their destination, one of those for pr
 on, the app says so as it opens: key 1 turns it off in the menu, key 2 leaves it on. The app stops the link while it is open, but not when a
 phone or PC is connected, and not as a mode of the main screen.
 
-The speaker is silent while the app is open.
+The speaker is silent while the app is open, but for the beep of new messages if you turn it on.
 
 ## First steps
 
@@ -33,7 +33,8 @@ The speaker is silent while the app is open.
 ## Keys
 
 In both lists the one that is marked is at the top in large letters, and under the line are those that follow it. The title has its place, such as 2/5.
-Messages that you sent are yellow and those received blue; words say it too.
+The color of a message says how it stands, and so do
+the words: see [Sending](#sending).
 
 | Key | Beacons and messages | A station | Setup |
 | --- | --- | --- | --- |
@@ -84,6 +85,11 @@ numbers and `*` deletes.
 | | 6 UNITS | KM: km, km/h and meters; MILES: miles, mph and feet. How well it receives is with key 7 in the lists |
 | | 7 BULLETINS | ON: bulletins go to the messages, see below |
 | | 8 PHONE GPS | when the phone is asked for the position: only with KEY 5, at the OPENING of the app too, or before BEACONS that go by themselves |
+| SOUND | 1 BEEP | OFF at first; two short tones with new MESSAGES, or with ALL ALERTS |
+| | 2 HEAR IT NOW | what it is like |
+
+The loudspeaker and the receiver's audio are one line inside the radio, so for the 0.4 seconds of a beep nothing is received. It waits until the
+channel is free, and there is none while the phone is asked for the position.
 
 A station that does not move needs a beacon no more often than every 30 minutes; every few minutes is for one on the move. The channel is
 shared by all.
@@ -126,7 +132,7 @@ Choose KEEP RECEIVING as you close the app, or APRS in MODULATION in the radio's
 Messages on that line come one after the other: first the notices, 3 seconds each from 1.5 seconds after a change, then the stations. The
 notices come once more some 15 seconds after the mode is turned on, as the radio's menu may have covered the first ones.
 
-The loudspeaker is off while the mode is on, for voices and key beeps too, and dual watch waits. The mode pauses while an app is open, the
+The loudspeaker is off while the mode is on, for voices and key beeps too, but not for the BEEP of the setup, and dual watch waits. The mode pauses while an app is open, the
 radio scans or you transmit, and starts again by itself. For a new message it restarts once, a few seconds later, to save it.
 Set MODULATION back to FM to end it.
 
@@ -138,15 +144,15 @@ menu shows the name twice, and KEEP RECEIVING is not offered, as the app cannot 
 MENU on a message received, and key 2 or 3 in the lists, open the quick replies: 1 to 6 sends one, 7 or MENU writes your own text, and
 UP / DOWN pick another row. What you send is in the same list:
 
-| Marked | Under the line | What it means |
-| --- | --- | --- |
-| TO BE SENT | WAIT | not sent yet: the channel is busy or a key was pressed just now |
-| SENT, WAITING | SENT | sent, and no ACK yet |
-| SENT, ACKED | ACKED | the other station has it |
-| SENT, NO ACK | NOACK | nobody answered, or the radio refused to transmit. Open it, and MENU sends it again |
-| SENT, REFUSED | REJ | the other station refused it |
-| RECEIVED, NEW or READ | NEW, READ | for you |
-| BULLETIN, NEW or READ | NEW, BLN | for everybody |
+| Marked | Under the line | Color | What it means |
+| --- | --- | --- | --- |
+| TO BE SENT | WAIT | yellow | not sent yet: the channel is busy or a key was pressed just now |
+| SENT, WAITING | SENT | yellow | sent, and no ACK yet |
+| SENT, ACKED | ACKED | green | the other station has it |
+| SENT, NO ACK | NOACK | orange | nobody answered, or the radio refused to transmit. Open it, and MENU sends it again |
+| SENT, REFUSED | REJ | red | the other station refused it |
+| RECEIVED, NEW or READ | NEW, READ | light blue, then white | for you |
+| BULLETIN, NEW or READ | NEW, BLN | light blue, then white | for everybody |
 
 Without an ACK it goes again after 30 seconds, then every 60, as many times as MSG RETRY says. It transmits on the frequency of the setup, not on that of the main
 screen, and only when there is no packet and no signal on it; a signal that never ends counts as noise after a while. While it

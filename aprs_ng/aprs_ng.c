@@ -24,7 +24,7 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.4"
+#define APP_VERSION "1.5"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -104,7 +104,7 @@ typedef struct {                         /* what the flash keeps */
 	struct {
 		uint32_t every;              /* BEACON: minutes; 0: only by key 1 */
 		char     path[SN_PATH];      /* the one typed */
-		uint8_t  no_bln, phone, miles, spare;   /* phone: a PH_ value; miles: and MPH and feet */
+		uint8_t  no_bln, phone, miles, beep;    /* phone: a PH_ value; miles: and MPH and feet; beep: a BEEP_ value */
 	} more;
 } Saved;
 _Static_assert(offsetof(Saved, more) == 1892u, "as 0.6 to 0.10 saved it");
@@ -161,6 +161,7 @@ typedef struct {
 
 enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_EVERY, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
 	V_TEXT, V_BTEXT, V_PTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_PATH, V_BT, V_BYE };
+enum { BEEP_OFF, BEEP_MSG, BEEP_ALL, BEEPS };
 enum { PH_KEY, PH_OPENING, PH_BEACONS, PHONES };   /* when the phone is asked for the position, besides with key 5 */
 enum { P_NONE, P_WIDE1, P_WIDE12, P_TYPED, PATHS };
 #define BYE_MS 10000u                    /* then what is marked happens */
@@ -203,6 +204,8 @@ static uint8_t  s_silent;
 static bool     s_told;
 static uint32_t s_notice_ms;             /* the notices come once more some time after this; 0: they have, or need not */
 static uint8_t  s_note_s;                /* how long the note over a list stays */
+static uint8_t  s_ding;                  /* the beep: 1 wanted, 2 its first tone, 3 its second */
+static uint32_t s_ding_ms;
 static bool     s_ph, s_ph_open;         /* it listens for the phone; do so as the app has just opened */
 static uint8_t  s_ph_heard;              /* the last PH_ of ph_heard in this time */
 static uint32_t s_ph_ms, s_ph_for, s_ph_last;   /* since when, for how long; when it ended */
@@ -517,8 +520,17 @@ static bool typing(void)
 }
    /* alerts wait */
 
+static void ding(uint8_t from)               /* from: the BEEP_ value that it takes */
+{
+	if (s_more.beep >= from && !s_ding) {
+		s_ding = 1;
+		s_ding_ms = gAppsUptimeMs;
+	}
+}
+
 static void alert(uint8_t what)
 {
+	ding(what == A_MSG ? BEEP_MSG : BEEP_ALL);
 	s_del_ms = 0;
 	s_alert = what;
 	s_al_ms = gAppsUptimeMs;
@@ -707,6 +719,7 @@ static void message(const char *from, const PkMessage *t)
 		put(put(b, "MSG FROM "), from);
 		note(b);
 		APP_Notify();                        /* and the envelope in the top bar until then */
+		ding(BEEP_MSG);
 	}
 }
 
@@ -995,6 +1008,7 @@ static void load(void)
 	v->tx.path %= PATHS;
 	v->more.phone %= PHONES;
 	v->more.miles &= 1u;
+	v->more.beep %= BEEPS;
 	v->more.path[SN_PATH - 1u] = 0;
 	{
 		char p[SN_PATH];
@@ -1246,8 +1260,8 @@ static void note_beacon(const Packet *p, unsigned why)
 }
 
 /* Pages of nine rows; title() has their names. A/B opens the one of the screen that is on. */
-enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_PHONE, H_LEVEL, H_MAIN, HELPS };
-static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "PHONE GPS", "LEVEL",
+enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_SOUND, H_PHONE, H_LEVEL, H_MAIN, HELPS };
+static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "SOUND", "PHONE GPS", "LEVEL",
 	"MAIN SCR." };
 
 static const char VIEW_NAME[V_BYE + 1u][13] = {
@@ -1356,7 +1370,18 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 	return r;
 }
 
-static uint16_t msg_ink(const Msg *m) { return m->flags & M_OUT ? COLOR_WARN : COLOR_INFO; }   /* sent: yellow, received: blue; written too */
+#define C_YELLOW 0xFF20u
+#define C_ORANGE 0xFC00u
+#define C_RED    0xF9E7u
+#define C_GRAY   0xBE19u                 /* between COLOR_DIM and white */
+#define C_LIST   0xDEFBu                 /* nearly white: a row of the list of beacons, whose callsign is green */
+
+static uint16_t msg_ink(const Msg *m)        /* how it stands; words say it too */
+{
+	if (m->flags & M_OUT)
+		return m->flags & M_ACKED ? COLOR_RX : m->flags & M_REJ ? C_RED : m->flags & M_LOST ? C_ORANGE : C_YELLOW;
+	return m->flags & M_READ ? COLOR_TEXT : COLOR_INFO;
+}
 
 /* Both lists: the one that is marked is large, and under the line are those that follow it. */
 static void draw_list(void)
@@ -1374,7 +1399,7 @@ static void draw_list(void)
 		o = put_col(L(2), b, 16);
 		put_age(b, s->ms);
 		put_right(o, b, 4);
-		ink(2, COLOR_DIM);
+		ink(2, C_GRAY);
 		(void)wrap(3, 4, s->p.text);
 		s_rule = 5;
 	}
@@ -1387,7 +1412,7 @@ static void draw_list(void)
 		o = put_right(o, b, 6);
 		put_age(b, s->ms);
 		put_right(o, b, 4);
-		ink((int)r, COLOR_RX);
+		ink((int)r, C_LIST);
 	}
 	if (!s_list->n) {
 		put(L(2), "NO STATION YET");
@@ -1479,7 +1504,7 @@ static void draw_msg(void)
 			o = put_n(put(L(3), "SENT "), m->tries);
 			put(o, m->flags & M_LOST ? ", NO ACK" : ", WAITING ACK");
 		}
-		ink(3, COLOR_ACCENT);
+		ink(3, msg_ink(m));
 		r = 4;
 	}
 	(void)wrap(r, 8, m->text);
@@ -1599,7 +1624,7 @@ static void draw_alert(void)                 /* no keys on it: any closes it, ME
 		draw_packet(&s_w->al, 0, 9);
 }
 
-static const uint8_t PAGE_ROWS[3] = { 8, 8, 8 };
+static const uint8_t PAGE_ROWS[4] = { 8, 8, 8, 2 };
 static const char PATH_NAME[P_TYPED][8] = { "NONE", "WIDE1-1", "WIDE1+2" };
 static const char PATH_OF[P_TYPED][16] = { "", "WIDE1-1", "WIDE1-1,WIDE2-1" };
 static const char RULE_NAME[AL_RULES][6] = { "ALL", "NEW", "MOVED", "OFF" };
@@ -1622,7 +1647,7 @@ static void draw_setup(void)
 	char b[14], far[SY_NAME], *o;
 	unsigned n;
 
-	put(put_n(L(-1), s_page + 1u), "/3");
+	put(put_n(L(-1), s_page + 1u), "/4");
 	if (s_page == 0) {
 		setup_row(0, 0, "CALL", s_set.call[0] ? s_set.call : "NONE");
 		put(b, s_set.has_pos ? "" : "NONE");
@@ -1690,6 +1715,9 @@ static void draw_setup(void)
 			default: put(L(8), "ONLY THE CALL LIST");
 			}
 		ink(8, COLOR_INFO);
+	} else if (s_page == 3u) {
+		setup_row(0, 0, "BEEP", s_more.beep == BEEP_OFF ? "OFF" : s_more.beep == BEEP_MSG ? "MESSAGES" : "ALL ALERTS");
+		setup_row(1, 1, "HEAR IT NOW", "");
 	} else {
 		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
 		put_freq(b, s_set.freq);
@@ -1942,6 +1970,7 @@ static const char HELP[] =
 	"6 WHOLE SCREEN, LINE\n7 8 TIME ON SCREEN\f"
 	"1 MODE: COMPARE WITH\n KEY 7 OF THE LISTS\n2 FREQ: SIX DIGITS\n3 AGAIN WITH NO ACK\n4 DELAY: MORE IF NOT\n HEARD\n6 KM OR MILES\n"
 	"8 WHEN TO ASK THE\n PHONE THE POSITION\f"
+	"1 A BEEP WITH EACH\n NEW MESSAGE OR WITH\n ALL THE ALERTS\n2 WHAT IT IS LIKE\nFOR LESS THAN HALF A\nSECOND IT DOES NOT\nRECEIVE. IT WAITS\nFOR A FREE CHANNEL.\f"
 	"PUT THE APP APRS NG\nGPS ON THE PHONE,\nTYPE YOUR CALL THERE\nAND START IT. THEN\nPRESS 5 HERE.\nNOTHING TO PAIR.\n"
 	"WHILE IT ASKS, THE\nRECEPTION IS WORSE.\f"
 	"HEARD: PACKETS\nOK: DECODED, AND %\nFIX: MENDED ONES\n1-4 CHOOSE THE MODE\nLOST: OVER 3% IS BAD\nAUDIO: NEAR 0 IS BAD\nBAD: DAMAGED ONES\n* CLEARS THEM\f"
@@ -2198,6 +2227,13 @@ static void draw(bool full)
 			draw_keys(s_w->line[r]);
 		else if (r != s_big + 1u || !s_big)
 			Print((int)r - 1, s_w->line[r], s_w->color[r]);
+		if (s_w->color[r] == C_LIST && s_w->line[r][0]) {
+			char b[11];
+
+			memcpy(b, s_w->line[r], 10);
+			b[10] = 0;
+			UI_PrintString(b, 2, (uint8_t)(5u + 11u * r), COLOR_RX, COLOR_BG, 1);
+		}
 		left--;
 	}
 	if (s_alert && (ms = (s_alert == A_MSG ? msg_secs() : bcn_secs()) * 1000u)) {   /* HOLD has no bar */
@@ -2239,6 +2275,37 @@ static bool send_tones(const uint8_t *f, unsigned n)
 	return true;
 }
 
+/* ------------------------------------------------------------------------------------------------ the beep */
+/* The loudspeaker's converter and the receiver's audio are the same line, so it does not hear while it beeps: 0.4 s. It waits
+ * for the end of a transmission, so as not to cut the next packet, but not for ever. */
+static void ding_tick(void)
+{
+	uint32_t on = gAppsUptimeMs - s_ding_ms;
+
+	if (s_ding == 1u) {
+		if (s_ph || !s_on || on > 3000u) {
+			s_ding = 0;
+			return;
+		}
+		if (s_active)
+			return;
+		listen_stop();
+		if (s_mode)                          /* the receiver's noise is not to be heard with it */
+			BK4819_WriteRegister(0x47u, (uint16_t)(BK4819_ReadRegister(0x47u) & ~0x0F00u));
+		else
+			RADIO_ProbeListen(0);
+		RADIO_Beep(988, 110);
+		s_ding = 2;
+		s_ding_ms = gAppsUptimeMs;
+	} else if (s_ding == 2u && on >= 130u) {
+		RADIO_Beep(1319, 160);
+		s_ding = 3;
+	} else if (s_ding == 3u && on >= 400u) {
+		s_ding = 0;
+		listen_start();
+	}
+}
+
 /* ------------------------------------------------------------------------------------------------ the phone's position */
 /* Bluetooth costs samples, and with them packets: it is on only for a short time, until the phone was heard. The phone announces the
  * position four times a second, and the radio only listens: no pairing and no connection. */
@@ -2260,6 +2327,7 @@ static bool ph_start(uint32_t ms)
 {
 	if (s_ph)
 		return true;
+	s_ding = 0;
 	if (!(BT_Caps() & BT_CAP_LE_SCAN))
 		return false;
 	listen_stop();
@@ -2294,6 +2362,8 @@ static void ph_tick(void)
 	int32_t lat, lon;
 	BT_LeReport_t r;
 
+	if (s_ding)
+		return;
 	if (!s_ph) {
 		if (s_ph_open && !s_mode && s_view == V_LIST) {
 			s_ph_open = false;
@@ -2916,6 +2986,11 @@ static void open_row(unsigned r)
 	case 24: s_tx.low = !s_tx.low; break;
 	case 25: s_more.miles ^= 1u; break;
 	case 26: s_more.no_bln = !s_more.no_bln; break;
+	case 30: s_more.beep = (uint8_t)((s_more.beep + 1u) % BEEPS); break;
+	case 31:
+		s_ding = 1;
+		s_ding_ms = gAppsUptimeMs;
+		return;
 	case 27: s_more.phone = (uint8_t)((s_more.phone + 1u) % PHONES); break;
 	default: return;
 	}
@@ -2927,7 +3002,7 @@ static void setup_key(KEY_Code_t k, int d)
 	if (k == KEY_ACT_EXIT)
 		go(V_LIST);
 	else if (k == KEY_STAR) {
-		s_page = (uint8_t)((s_page + 1u) % 3u);
+		s_page = (uint8_t)((s_page + 1u) % 4u);
 		s_sel_row = 0;
 		s_full = true;
 	} else if (k == KEY_ACT_UP)
@@ -3415,14 +3490,17 @@ static void mode_tick(bool run)
 		mode_notice(true);
 	}
 	say_tick();
-	mode_hears();
-	mode_regs();
-	filters();
+	ding_tick();
+	if (s_ding < 2u) {
+		mode_hears();
+		mode_regs();
+		filters();
+	}
 	ph_tick();
 	sending();
 	/* The system gives an app its place in the flash only while it opens. So for a new message the mode ends here, by giving the
 	 * scratch RAM back, and the system starts it again at once: enter() then saves. */
-	if (s_save && !s_ph && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
+	if (s_save && !s_ph && !s_ding && !s_active && !s_acks && (!s_says || now - s_change_ms > 60000u) && now - s_busy_ms > 500u && now - s_change_ms > 5000u && now - s_save_ms > 30000u) {
 		s_save_ms = now;
 		s_list->saving = 1;
 		(void)SCRATCH_Get(&len);             /* mode_end has run when this returns: nothing of ours is left to touch */
@@ -3532,6 +3610,7 @@ static AppsResult_t tick(bool full)
 	if (s_on)
 		filters();
 	show_alerts();
+	ding_tick();
 	ph_tick();
 	sending();
 	save(false);
