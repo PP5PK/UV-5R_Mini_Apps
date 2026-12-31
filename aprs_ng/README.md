@@ -3,7 +3,7 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 1.2 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
+Version 1.3 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
 repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
 
 **It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
@@ -17,7 +17,8 @@ The speaker is silent while the app is open.
 
 ## Keys
 
-In both lists the one that is marked is at the top in large letters, and under the line are those that follow it.
+In both lists the one that is marked is at the top in large letters, and under the line are those that follow it. Messages that you sent are yellow and those
+received blue; words say it too.
 
 | Key | Beacons and messages | A station | Setup |
 | --- | --- | --- | --- |

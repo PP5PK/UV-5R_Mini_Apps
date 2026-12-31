@@ -24,7 +24,7 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.2"
+#define APP_VERSION "1.3"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1373,6 +1373,8 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 	return r;
 }
 
+static uint16_t msg_ink(const Msg *m) { return m->flags & M_OUT ? COLOR_WARN : COLOR_INFO; }   /* sent: yellow, received: blue; written too */
+
 /* Both lists: the one that is marked is large, and under the line are those that follow it. */
 static void draw_list(void)
 {
@@ -1439,10 +1441,16 @@ static void draw_msgs(void)
 		if (r) {
 			o = put_col(put_col(L(r + 4u), m->call, 10), msg_state(m), 5);
 			put_right(o, b, 5);
+			ink((int)r + 4, msg_ink(m));
 			continue;
 		}
-		big(0, m->call, COLOR_INFO);
-		o = put_col(put_col(L(2), m->flags & M_OUT ? "TO THEM" : m->flags & M_BLN ? "BULLETIN" : "TO YOU", 9), msg_state(m), 6);
+		big(0, m->call, msg_ink(m));
+		o = put_col(L(2), !(m->flags & M_OUT) ? "" : m->flags & M_ACKED ? "SENT, ACKED" : m->flags & M_REJ ? "SENT, REFUSED" : m->flags & M_LOST ? "SENT, NO ACK" :
+			    m->tries ? "SENT, WAITING" : "TO BE SENT", 0);
+		if (!(m->flags & M_OUT))
+			o = put(put(o, m->flags & M_BLN ? "BULLETIN, " : "RECEIVED, "), m->flags & M_READ ? "READ" : "NEW");
+		while (o < L(2) + 15)
+			*o++ = ' ';
 		put_right(o, b, 5);
 		(void)wrap(3, 5, m->text);
 		ink(3, COLOR_DIM);
@@ -1454,8 +1462,9 @@ static void draw_msgs(void)
 		ink(s_set.msgs ? 7 : 2, COLOR_WARN);
 	} else if (!s_set.msgs) {
 		put(L(2), "NO MESSAGE YET");
-		put(put(L(4), "FOR "), s_set.call);
-		ink(4, COLOR_DIM);
+		put(L(4), "3 WRITE A MESSAGE");
+		put(L(5), "2 IN THE BEACONS:");
+		put(L(6), "  TO THAT STATION");
 	}
 	put(b, "0 SETUP");
 	if (n)
@@ -1468,17 +1477,17 @@ static void draw_msg(void)
 {
 	const Msg *m = &s_list->v.msgs[s_msg];
 	unsigned r = 3;
-	char *o;
+	char b[16], *o;
 
 	put_n(put(put_n(L(-1), s_msg + 1u), "/"), s_set.msgs);
-	o = m->flags & M_BLN ? put(put(L(0), "BULLETIN "), m->no) : put(L(0), m->flags & M_OUT ? "TO" : "FROM");
-	if (!(m->flags & M_OLD)) {
-		o = put_age(put(o, ", "), m->ms);
-		if (gAppsUptimeMs - m->ms >= 60000u)
-			put(o, " AGO");
-	}
+	put(m->flags & M_BLN ? put(b, "BULLETIN ") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED FROM" : m->tries ? "SENT TO" : "SEND TO");
+	o = put_col(L(0), b, 15);
+	b[0] = 0;
+	if (!(m->flags & M_OLD))
+		put_age(b, m->ms);
+	put_right(o, b, 5);
 	ink(0, COLOR_DIM);
-	big(1, m->call, COLOR_INFO);
+	big(1, m->call, msg_ink(m));
 	if (m->flags & M_OUT) {
 		if (m->flags & M_ACKED)
 			put(L(3), "ACKED");
@@ -2169,7 +2178,7 @@ static void draw(bool full)
 			s_w->shown_color[r] = COLOR_BG;
 		}
 		if (s_rule)
-			ST7735S_FillRect(0, (uint8_t)(3u + 11u * s_rule), LCD_WIDTH, 1, COLOR_FAINT);
+			ST7735S_FillRect(0, (uint8_t)(3u + 11u * s_rule), LCD_WIDTH, 1, COLOR_TEXT);
 		laid = (uint8_t)(s_big << 4 | s_rule);
 		bar = 0;
 		s_full = false;
