@@ -25,7 +25,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.11"
+#define APP_VERSION "1.12"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1383,6 +1383,7 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 #define C_YELLOW 0xFF20u
 #define C_ORANGE 0xFC00u
 #define C_RED    0xF9E7u
+#define C_NEW    0x4D1Fu                 /* a message not read yet: a little darker than COLOR_INFO, which is a read one */
 #define C_GRAY   0xBE19u                 /* between COLOR_DIM and white */
 #define C_LIST   0xDEFBu                 /* nearly white: a row of the list of beacons, whose callsign is green */
 
@@ -1390,7 +1391,7 @@ static uint16_t msg_ink(const Msg *m)        /* how it stands; words say it too 
 {
 	if (m->flags & M_OUT)
 		return m->flags & M_ACKED ? COLOR_RX : m->flags & M_REJ ? C_RED : m->flags & M_LOST ? C_ORANGE : C_YELLOW;
-	return m->flags & M_READ ? COLOR_TEXT : COLOR_INFO;
+	return m->flags & M_READ ? COLOR_INFO : C_NEW;
 }
 
 /* Both lists: the one that is marked is large, and under the line are those that follow it. */
@@ -1620,7 +1621,7 @@ static void draw_alert(void)                 /* any key closes it, MENU opens or
 
 	if (s_alert == A_MSG) {
 		tell(0, "MESSAGE FROM", COLOR_DIM);
-		big(1, m->call, COLOR_INFO);
+		big(1, m->call, C_NEW);
 		(void)wrap(4, 9, m->text);
 		for (unsigned i = 0; i < s_set.msgs; i++)
 			n += !(s_list->v.msgs[i].flags & M_SHOWN);
@@ -2257,7 +2258,7 @@ static void draw(bool full)
 		uint8_t w = (uint8_t)(on < ms ? (ms - on) * 127u / ms + 1u : 1u);
 
 		if (w > bar)
-			ST7735S_FillRect(0, 126, w, 2, s_alert == A_MSG ? COLOR_INFO : COLOR_RX);
+			ST7735S_FillRect(0, 126, w, 2, s_alert == A_MSG ? C_NEW : COLOR_RX);
 		else if (w < bar)
 			ST7735S_FillRect(w, 126, (uint8_t)(bar - w), 2, COLOR_BG);
 		bar = w;

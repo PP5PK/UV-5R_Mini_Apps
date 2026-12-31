@@ -15,7 +15,7 @@ the radio.
 - Your position typed, as a grid locator, or from an Android phone
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.11, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.12, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -84,10 +84,10 @@ answers. Received and sent ones are in the same list, and both the color and the
 | SENT, ACKED | ACKED | green | the other station has it |
 | SENT, NO ACK | NOACK | orange | nobody answered, or the radio refused to transmit. Open it, and MENU sends it again |
 | SENT, REFUSED | REJ | red | the other station refused it |
-| RECEIVED, NEW | NEW | light blue | for you, and not read yet |
-| RECEIVED, READ | READ | white | for you |
-| BULLETIN, NEW | NEW | light blue | for everybody, and not read yet |
-| BULLETIN, READ | BLN | white | for everybody |
+| RECEIVED, NEW | NEW | blue | for you, and not read yet |
+| RECEIVED, READ | READ | light blue | for you |
+| BULLETIN, NEW | NEW | blue | for everybody, and not read yet |
+| BULLETIN, READ | BLN | light blue | for everybody |
 
 **Sending.** Without an ACK a message goes again after 30 seconds, then every 60, as many times as MSG RETRY says. One without its ACK when the app closes
 goes on when you open it again. The app transmits on the frequency of the setup, not on that of the main screen, and only when there is no packet and no

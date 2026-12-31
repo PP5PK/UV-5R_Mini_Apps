@@ -274,7 +274,7 @@ int main(int argc, char **argv)
 	{ s_alert = 0; s_view = V_LIST; hear("PY5TWO", "", ":PP5PK-7  :ANSWER ME{81"); run(6000); see("new", 0, "NEW MESSAGE"); keys("2"); see("writes at once", 0, "PY5TWO"); see("writes at once", 10, "MENU SEND"); is("read", s_list->v.msgs[0].flags & M_READ, M_READ); keys("5M"); run(8000); is("sent", strncmp(sent, ":PY5TWO   :J{", 13), 0); if (strncmp(sent, ":PY5TWO   :J{", 13)) puts(sent); is("no ready one", s_view, V_MSGS);
 	hear("PY5TWO", "", ":PP5PK-7  :AGAIN{82"); run(700); keys("2E"); see("the answers", 1, ">1 WRITE A MESSAGE"); keys("E"); see("the message", 2, "PY5TWO"); keys("E"); hear("PY5TWO", "", "!2616.00S/05010.00W-"); while (s_alert) keys(" E"); while (s_set.msgs) drop_msg(0, false); s_list->n = 0; seal(); s_view = V_LIST; run(9000); }
 	/* the colors of the messages */
-	{ static const struct { uint8_t f; uint16_t c; } C[] = { { M_OUT | M_READ, C_YELLOW }, { M_OUT | M_READ | M_ACKED, COLOR_RX }, { M_OUT | M_READ | M_LOST, C_ORANGE }, { M_OUT | M_READ | M_REJ, C_RED }, { 0, COLOR_INFO }, { M_READ, COLOR_TEXT }, { M_BLN, COLOR_INFO }, { M_BLN | M_READ | M_OLD, COLOR_TEXT } };
+	{ static const struct { uint8_t f; uint16_t c; } C[] = { { M_OUT | M_READ, C_YELLOW }, { M_OUT | M_READ | M_ACKED, COLOR_RX }, { M_OUT | M_READ | M_LOST, C_ORANGE }, { M_OUT | M_READ | M_REJ, C_RED }, { 0, C_NEW }, { M_READ, COLOR_INFO }, { M_BLN, C_NEW }, { M_BLN | M_READ | M_OLD, COLOR_INFO } };
 	for (unsigned q = 0; q < sizeof C / sizeof C[0]; q++) { Msg m; memset(&m, 0, sizeof m); m.flags = C[q].f; is("color", msg_ink(&m), C[q].c); } }
 	s_view = V_LIST; run(9000);
 	/* miles */
