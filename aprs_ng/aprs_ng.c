@@ -25,7 +25,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.12"
+#define APP_VERSION "1.13"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1383,7 +1383,7 @@ static unsigned wrap(unsigned r, unsigned end, const char *t)
 #define C_YELLOW 0xFF20u
 #define C_ORANGE 0xFC00u
 #define C_RED    0xF9E7u
-#define C_NEW    0x4D1Fu                 /* a message not read yet: a little darker than COLOR_INFO, which is a read one */
+#define C_NEW    0x2C1Fu                 /* a message not read yet: darker than COLOR_INFO, which is a read one */
 #define C_GRAY   0xBE19u                 /* between COLOR_DIM and white */
 #define C_LIST   0xDEFBu                 /* nearly white: a row of the list of beacons, whose callsign is green */
 
