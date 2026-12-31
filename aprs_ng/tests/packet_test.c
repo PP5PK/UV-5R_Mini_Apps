@@ -60,6 +60,23 @@ int main(void)
 	p = go("PP5ABC", "APRS", 0, "!9906.75S/04948.10W>x"); is("impossible", p.has_pos, 0);
 	p = go("PP5PK-10", "APDW18", 0, "}no colon here"); eq("broken inner", p.call, "");
 
+	/* the frequency in a beacon: rx, tx, tone (negative: on receive too) */
+	{
+		static const struct { const char *info; uint32_t rx, tx; int tone; } Q[] = {
+			{ "!2607.00S/04950.00W>146.520MHz", 14652000, 0, 0 }, { "!2607.00S/04950.00W>146.610MHz T088 -060 Morro", 14661000, 14601000, 88 },
+			{ "!2607.00S/04950.00W>439.250MHz C123 +500 R25k", 43925000, 44425000, -123 }, { "!2607.00S/04950.00W>146.52 MHz Toff +060", 14652000, 0, 0 },
+			{ "!2607.00S/04950.00W>145.350MHz D023 -060", 14535000, 14475000, 0 }, { "!2607.00S/04950.00W>146.610MHz T300 T0888", 14661000, 0, 0 },
+			{ "!2607.00S/04950.00W>MOVEL QRV 146.520", 14652000, 0, 0 }, { "!2607.00S/04950.00W>qrv 146,520.", 14652000, 0, 0 }, { "!2607.00S/04950.00W>QRV 146.520 T088 +060", 14652000, 0, 0 },
+			{ "!2607.00S/04950.00W>APRS 145.570 VOZ 146.400", 14640000, 0, 0 }, { "!2607.00S/04950.00W>So 145.570", 0, 0, 0 }, { "!2607.00S/04950.00W>146.5125", 14651250, 0, 0 },
+			{ "!2607.00S/04950.00W>146.512", 14651250, 0, 0 }, { "!2607.00S/04950.00W>IP 192.168.146.52", 0, 0, 0 }, { "!2607.00S/04950.00W>1146.520 146.5 146 146.", 0, 0, 0 },
+			{ "!2607.00S/04950.00W>220.500 118.10 480.10 14 .52", 0, 0, 0 }, { ">QRV 438.500", 43850000, 0, 0 }, { "!2607.00S/04950.00W>", 0, 0, 0 },
+			{ ";146.61-R *092345z2607.00S/04950.00WrT088 -060 Repetidora", 14661000, 14601000, 88 }, { ";REPETID  *092345z2607.00S/04950.00Wr146.610MHz T088", 14661000, 0, 88 } };
+		for (unsigned i = 0; i < sizeof Q / sizeof Q[0]; i++) {
+			PkQsy q; memset(&q, 0x55, sizeof q); p = go("PP5ABC", "APRS", 0, Q[i].info); int ok = pk_qsy(&p, 14557000, &q);
+			is(Q[i].info, ok ? (long)q.rx : 0, Q[i].rx); if (ok) { is("tx", q.tx, Q[i].tx); is("tone", q.both ? -q.tone : q.tone, Q[i].tone); }
+		}
+	}
+
 	/* distances against the sphere */
 	srand(1);
 	for (int i = 0; i < 20000; i++) {
@@ -85,7 +102,7 @@ int main(void)
 		unsigned n = (unsigned)rand() % 120; uint8_t *b = malloc(n ? n : 1);
 		for (unsigned k = 0; k < n; k++) b[k] = (uint8_t)(rand() & (k < 21 ? 0xFE : 0xFF));
 		if (n > 24) { b[13] |= 1; b[16] = (uint8_t)"!=/@`';):>}"[rand() % 11]; if (rand() & 1) for (unsigned k = 17; k < n; k++) b[k] = (uint8_t)(" 0123456789.NSEW/>:}*_!-A="[rand() % 26]); }
-		Packet q; PkMessage r; pk_parse(b, n, &q, &r); if (strlen(r.text) > 67 || strlen(r.no) > 5) { bad++; puts("WRONG message length"); }
+		Packet q; PkMessage r; PkQsy y; pk_parse(b, n, &q, &r); if (pk_qsy(&q, 14557000, &y) && (y.rx < 13600000u || y.rx > 48000000u)) { bad++; puts("WRONG frequency"); } if (strlen(r.text) > 67 || strlen(r.no) > 5) { bad++; puts("WRONG message length"); }
 		if (strlen(q.call) >= PK_CALL || strlen(q.via) >= PK_CALL || strlen(q.text) > PK_TEXT || strlen(q.to) >= PK_CALL) { bad++; puts("WRONG length"); }
 		free(b);
 	}
