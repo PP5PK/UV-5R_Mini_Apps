@@ -24,7 +24,7 @@
 #include "app/menu.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.5"
+#define APP_VERSION "1.6"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1717,7 +1717,7 @@ static void draw_setup(void)
 		ink(8, COLOR_INFO);
 	} else if (s_page == 3u) {
 		setup_row(0, 0, "BEEP", s_more.beep == BEEP_OFF ? "OFF" : s_more.beep == BEEP_MSG ? "MESSAGES" : "ALL ALERTS");
-		setup_row(1, 1, "HEAR IT NOW", "");
+		setup_row(1, 1, "TEST THE VOLUME", "");
 	} else {
 		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
 		put_freq(b, s_set.freq);
@@ -1970,7 +1970,7 @@ static const char HELP[] =
 	"6 WHOLE SCREEN, LINE\n7 8 TIME ON SCREEN\f"
 	"1 MODE: COMPARE WITH\n KEY 7 OF THE LISTS\n2 FREQ: SIX DIGITS\n3 AGAIN WITH NO ACK\n4 DELAY: MORE IF NOT\n HEARD\n6 KM OR MILES\n"
 	"8 WHEN TO ASK THE\n PHONE THE POSITION\f"
-	"1 A BEEP WITH EACH\n NEW MESSAGE OR WITH\n ALL THE ALERTS\n2 WHAT IT IS LIKE\nFOR LESS THAN HALF A\nSECOND IT DOES NOT\nRECEIVE. IT WAITS\nFOR A FREE CHANNEL.\f"
+	"1 A BEEP WITH EACH\n NEW MESSAGE OR WITH\n ALL THE ALERTS\n2 TO SET THE VOLUME:\n TURN THE KNOB\nIT DOES NOT RECEIVE\nWHILE IT BEEPS, FOR\nLESS THAN HALF A\nSECOND.\f"
 	"PUT THE APP APRS NG\nGPS ON THE PHONE,\nTYPE YOUR CALL THERE\nAND START IT. THEN\nPRESS 5 HERE.\nNOTHING TO PAIR.\n"
 	"WHILE IT ASKS, THE\nRECEPTION IS WORSE.\f"
 	"HEARD: PACKETS\nOK: DECODED, AND %\nFIX: MENDED ONES\n1-4 CHOOSE THE MODE\nLOST: OVER 3% IS BAD\nAUDIO: NEAR 0 IS BAD\nBAD: DAMAGED ONES\n* CLEARS THEM\f"
