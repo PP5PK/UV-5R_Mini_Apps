@@ -1,51 +1,53 @@
-/* Codes as in www.aprs.org/symbols/symbolsX.txt; the names are ours, 15 characters at most. */
+/* Codes as in www.aprs.org/symbols/symbolsX.txt; the names are ours, 15 characters at most. In the order of the names, a line each:
+ * its table, its code, its name. In one text, as fields of a fixed size take a third more. */
 #include "ng_symbol.h"
 
-const Symbol SYMBOLS[] = {
-	{ '\\', '<', "ADVISORY" }, { '/', 'A', "AID STATION" }, { '/', '^', "AIRCRAFT" }, { '\\', '^', "AIRCRAFT" },
-	{ '/', 'a', "AMBULANCE" }, { '\\', 'l', "AREA" }, { '\\', 'a', "ARES" }, { '/', 'V', "ATV" }, { '/', 'O', "BALLOON" },
-	{ '\\', '$', "BANK" }, { '/', 'B', "BBS" }, { '/', 'u', "BIG TRUCK" }, { '/', 'b', "BIKE" }, { '/', 's', "BOAT" },
-	{ '\\', 's', "BOAT" }, { '\\', 'A', "BOX" }, { '/', ',', "BOY SCOUTS" }, { '\\', 'N', "BUOY" }, { '/', 'U', "BUS" },
-	{ '/', ';', "CAMPING" }, { '/', 'C', "CANOE" }, { '/', '>', "CAR" }, { '\\', '>', "CAR" }, { '\\', '+', "CHURCH" },
-	{ '\\', '0', "CIRCLE" }, { '\\', 'c', "CIVIL DEFENSE" }, { '\\', '(', "CLOUDY" }, { '\\', 'C', "COAST GUARD" },
-	{ '/', 'c', "COMMAND POST" }, { '\\', '\'', "CRASH SITE" }, { '\\', 'D', "DEPOT" }, { '/', '\\', "DF STATION" },
-	{ '/', '#', "DIGIPEATER" }, { '\\', '#', "DIGIPEATER" }, { '/', '`', "DISH ANTENNA" }, { '/', 'p', "DOG" },
-	{ '/', '%', "DX CLUSTER" }, { '\\', 'd', "DX SPOT" }, { '\\', 'Q', "EARTHQUAKE" }, { '\\', '!', "EMERGENCY" },
-	{ '/', 'o', "EMERGENCY OPS" }, { '/', 'E', "EYEBALL" }, { '/', '?', "FILE SERVER" }, { '/', ':', "FIRE" },
-	{ '/', 'd', "FIRE STATION" }, { '/', 'f', "FIRE TRUCK" }, { '\\', ')', "FIRENET" }, { '\\', 'w', "FLOOD" },
-	{ '\\', 'f', "FUNNEL CLOUD" }, { '\\', 'g', "GALE FLAGS" }, { '\\', '9', "GAS STATION" }, { '\\', '&', "GATEWAY" },
-	{ '\\', ',', "GIRL SCOUTS" }, { '/', 'g', "GLIDER" }, { '/', 'G', "GRID SQUARE" }, { '/', 'q', "GRID SQUARE 2" },
-	{ '\\', 'H', "HAZE" }, { '/', 'X', "HELICOPTER" }, { '/', '&', "HF GATEWAY" }, { '/', 'e', "HORSE" }, { '/', 'h', "HOSPITAL" },
-	{ '/', 'H', "HOTEL" }, { '/', '-', "HOUSE" }, { '\\', '-', "HOUSE" }, { '\\', '@', "HURRICANE" },
-	{ '/', '@', "HURRICANE PATH" }, { '\\', '?', "INFO KIOSK" }, { '/', 'i', "ISLAND" }, { '/', 'j', "JEEP" },
-	{ '\\', 'K', "KENWOOD HT" }, { '/', 'l', "LAPTOP" }, { '\\', 'L', "LIGHTHOUSE" }, { '/', 'M', "MAC USER" },
-	{ '\\', 'M', "MARS" }, { '/', 'm', "MIC-E REPEATER" }, { '/', '<', "MOTORCYCLE" }, { '/', 'R', "MOTORHOME" },
-	{ '\\', '8', "NETWORK NODE" }, { '/', 'n', "NODE" }, { '/', 'N', "NTS STATION" }, { '\\', ';', "PARK" },
-	{ '\\', 'P', "PARKING" }, { '/', 'L', "PC USER" }, { '\\', 'X', "PHARMACY" }, { '/', '$', "PHONE" }, { '\\', 'i', "POI" },
-	{ '/', 'P', "POLICE" }, { '/', '!', "POLICE STATION" }, { '/', ']', "POST OFFICE" }, { '\\', '%', "POWER PLANT" },
-	{ '\\', 'Y', "RADIO" }, { '\\', '`', "RAIN" }, { '\\', 'I', "RAIN SHOWER" }, { '/', '+', "RED CROSS" }, { '/', '/', "RED DOT" },
-	{ '/', 'r', "REPEATER" }, { '\\', 'R', "RESTAURANT" }, { '\\', 'r', "RESTROOMS" }, { '\\', 'O', "ROCKET" },
-	{ '/', 'Y', "SAILBOAT" }, { '\\', 'S', "SATELLITE" }, { '/', '(', "SATELLITE STN" }, { '/', 'K', "SCHOOL" },
-	{ '\\', 'z', "SHELTER" }, { '\\', 'y', "SKYWARN" }, { '\\', 'e', "SLEET" }, { '/', '\'', "SMALL AIRCRAFT" },
-	{ '\\', 'o', "SMALL CIRCLE" }, { '\\', 'E', "SMOKE" }, { '/', '*', "SNOWMOBILE" }, { '/', 'S', "SPACE SHUTTLE" },
-	{ '/', 'T', "SSTV" }, { '\\', 'h', "STORE" }, { '\\', 'U', "SUNNY" }, { '\\', 'k', "SUV" }, { '/', 'I', "TCP/IP" },
-	{ '\\', 'T', "THUNDERSTORM" }, { '\\', 't', "TORNADO" }, { '/', 'F', "TRACTOR" }, { '/', '=', "TRAIN" },
-	{ '\\', 'n', "TRIANGLE" }, { '/', 'k', "TRUCK" }, { '\\', 'u', "TRUCK" }, { '/', 't', "TRUCK STOP" }, { '/', 'x', "UNIX" },
-	{ '\\', '.', "UNKNOWN PLACE" }, { '\\', 'm', "VALUE SIGN" }, { '/', 'v', "VAN" }, { '\\', 'v', "VAN" }, { '\\', 'V', "VORTAC" },
-	{ '/', '[', "WALKING" }, { '\\', '[', "WALL CLOUD" }, { '/', 'w', "WATER STATION" }, { '\\', '/', "WAYPOINT" },
-	{ '/', 'W', "WEATHER OFFICE" }, { '\\', 'W', "WEATHER OFFICE" }, { '/', '_', "WEATHER STATION" },
-	{ '\\', '_', "WEATHER STATION" }, { '/', ')', "WHEELCHAIR" }, { '/', 'Z', "WINDOWS PC" }, { '\\', 'j', "WORK ZONE" },
-	{ '\\', 'x', "WRECK" }, { '/', '.', "X MARK" }, { '/', 'y', "YAGI AT HOME" },
-};
-const unsigned SYMBOL_COUNT = sizeof SYMBOLS / sizeof SYMBOLS[0];
+static const char SYMBOLS[] =
+	"\\<ADVISORY\n/AAID STATION\n/^AIRCRAFT\n\\^AIRCRAFT\n/aAMBULANCE\n\\lAREA\n\\aARES\n/VATV\n/OBALLOON\n\\$BANK\n"
+	"/BBBS\n/uBIG TRUCK\n/bBIKE\n/sBOAT\n\\sBOAT\n\\ABOX\n/,BOY SCOUTS\n\\NBUOY\n/UBUS\n/;CAMPING\n/CCANOE\n/>CAR\n"
+	"\\>CAR\n\\+CHURCH\n\\0CIRCLE\n\\cCIVIL DEFENSE\n\\(CLOUDY\n\\CCOAST GUARD\n/cCOMMAND POST\n\\'CRASH SITE\n"
+	"\\DDEPOT\n/\\DF STATION\n/#DIGIPEATER\n\\#DIGIPEATER\n/`DISH ANTENNA\n/pDOG\n/%DX CLUSTER\n\\dDX SPOT\n"
+	"\\QEARTHQUAKE\n\\!EMERGENCY\n/oEMERGENCY OPS\n/EEYEBALL\n/?FILE SERVER\n/:FIRE\n/dFIRE STATION\n/fFIRE TRUCK\n"
+	"\\)FIRENET\n\\wFLOOD\n\\fFUNNEL CLOUD\n\\gGALE FLAGS\n\\9GAS STATION\n\\&GATEWAY\n\\,GIRL SCOUTS\n/gGLIDER\n"
+	"/GGRID SQUARE\n/qGRID SQUARE 2\n\\HHAZE\n/XHELICOPTER\n/&HF GATEWAY\n/eHORSE\n/hHOSPITAL\n/HHOTEL\n/-HOUSE\n"
+	"\\-HOUSE\n\\@HURRICANE\n/@HURRICANE PATH\n\\?INFO KIOSK\n/iISLAND\n/jJEEP\n\\KKENWOOD HT\n/lLAPTOP\n"
+	"\\LLIGHTHOUSE\n/MMAC USER\n\\MMARS\n/mMIC-E REPEATER\n/<MOTORCYCLE\n/RMOTORHOME\n\\8NETWORK NODE\n/nNODE\n"
+	"/NNTS STATION\n\\;PARK\n\\PPARKING\n/LPC USER\n\\XPHARMACY\n/$PHONE\n\\iPOI\n/PPOLICE\n/!POLICE STATION\n"
+	"/]POST OFFICE\n\\%POWER PLANT\n\\YRADIO\n\\`RAIN\n\\IRAIN SHOWER\n/+RED CROSS\n//RED DOT\n/rREPEATER\n"
+	"\\RRESTAURANT\n\\rRESTROOMS\n\\OROCKET\n/YSAILBOAT\n\\SSATELLITE\n/(SATELLITE STN\n/KSCHOOL\n\\zSHELTER\n"
+	"\\ySKYWARN\n\\eSLEET\n/'SMALL AIRCRAFT\n\\oSMALL CIRCLE\n\\ESMOKE\n/*SNOWMOBILE\n/SSPACE SHUTTLE\n/TSSTV\n"
+	"\\hSTORE\n\\USUNNY\n\\kSUV\n/ITCP/IP\n\\TTHUNDERSTORM\n\\tTORNADO\n/FTRACTOR\n/=TRAIN\n\\nTRIANGLE\n/kTRUCK\n"
+	"\\uTRUCK\n/tTRUCK STOP\n/xUNIX\n\\.UNKNOWN PLACE\n\\mVALUE SIGN\n/vVAN\n\\vVAN\n\\VVORTAC\n/[WALKING\n"
+	"\\[WALL CLOUD\n/wWATER STATION\n\\/WAYPOINT\n/WWEATHER OFFICE\n\\WWEATHER OFFICE\n/_WEATHER STATION\n"
+	"\\_WEATHER STATION\n/)WHEELCHAIR\n/ZWINDOWS PC\n\\jWORK ZONE\n\\xWRECK\n/.X MARK\n/yYAGI AT HOME\n";
+
+const char *sy_get(unsigned at, char *name)
+{
+	const char *s = SYMBOLS;
+	unsigned n;
+
+	while (at)
+		at -= *s++ == '\n';
+	if (name) {
+		for (n = 0; s[n + 2u] != '\n'; n++)
+			name[n] = s[n + 2u];
+		name[n] = 0;
+	}
+	return s;
+}
 
 int sy_find(char table, char code)
 {
+	const char *s = SYMBOLS;
+
 	if (table != '/')
 		table = '\\';
-	for (unsigned i = 0; i < SYMBOL_COUNT; i++)
-		if (SYMBOLS[i].table == table && SYMBOLS[i].code == code)
-			return (int)i;
+	for (int i = 0; *s; i++) {
+		if (s[0] == table && s[1] == code)
+			return i;
+		while (*s++ != '\n')
+			;
+	}
 	return -1;
 }
 
@@ -54,15 +56,18 @@ unsigned sy_letter(unsigned at, unsigned digit)
 	static const char FIRST[] = "ADGJMPTW[";     /* of the keys 2 to 9; [ comes after Z */
 	char lo, hi, c;
 
-	if (digit < 2u || digit > 9u || at >= SYMBOL_COUNT)
+	if (digit < 2u || digit > 9u || at >= SY_COUNT)
 		return at;
 	lo = FIRST[digit - 2u];
 	hi = FIRST[digit - 1u];
-	c = SYMBOLS[at].name[0];
+	c = sy_get(at, 0)[2];
 	c = c >= lo && c < hi - 1 ? (char)(c + 1) : lo;
 	for (unsigned round = 0; round < 2u; round++, c = lo)
-		for (unsigned i = 0; i < SYMBOL_COUNT; i++)
-			if (SYMBOLS[i].name[0] >= c && SYMBOLS[i].name[0] < hi)
+		for (unsigned i = 0; i < SY_COUNT; i++) {
+			char f = sy_get(i, 0)[2];
+
+			if (f >= c && f < hi)
 				return i;
+		}
 	return at;
 }

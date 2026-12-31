@@ -3,11 +3,19 @@
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini)
 **1.0.29 or newer**. By PP5PK.
 
-Version 1.3 receives and transmits, in the app or as a mode of the main screen: a list of the stations heard, with distance, direction, speed and text; messages, with ACKs and
-repeats; your own beacon; and alerts. It decodes the receiver's own audio, inside the radio, so there is no wire to solder.
+Version 1.4. It decodes the receiver's own audio, inside the radio, so there is no wire to solder, and works in the app or as a mode of the main
+screen:
 
-**It transmits by itself while it is open or the mode is on:** an ACK for each message to you and, only if you turn it on, a beacon every 10 to 60 minutes.
-Without a callsign in the setup it never transmits. The radio's own TX LOCK and band limits apply.
+- the stations heard, with distance, direction, speed, altitude, text, and the digipeater or IGate that they came through
+- messages, with ACKs, repeats and quick replies, and bulletins
+- your own beacon, by hand or by itself, with any APRS symbol and path
+- alerts for messages and, by rules that you choose, for beacons
+- your position typed, as a grid locator, or from an Android phone
+- distances in km or miles, and help for each screen with A/B
+
+**It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and,
+only if you turn it on, a beacon every 1 to 180 minutes. Without a callsign in the setup it never transmits. The radio's own TX LOCK and band
+limits apply. Its packets have `APZNG` as their destination, one of those for programs that are not registered yet.
 
 **Keep BLUETOOTH off in the radio's menu.** The system's Bluetooth takes audio samples away, and beacons and messages are lost. When it is
 on, the app says so as it opens: key 1 turns it off in the menu, key 2 leaves it on. The app stops the link while it is open, but not when a
@@ -15,10 +23,17 @@ phone or PC is connected, and not as a mode of the main screen.
 
 The speaker is silent while the app is open.
 
+## First steps
+
+1. Install it from the Apps page, as the [README of the repository](../README.md#install) says.
+2. Press 0 and set CALL, then POSITION or LOCATOR. MENU is OK everywhere.
+3. On the page RADIO, reached with `*`, set FREQ to the APRS frequency of your region. It is 145.570 MHz at first.
+4. EXIT goes back to the list. Key 1 sends a beacon, and A/B explains the screen that is on.
+
 ## Keys
 
-In both lists the one that is marked is at the top in large letters, and under the line are those that follow it. Messages that you sent are yellow and those
-received blue; words say it too.
+In both lists the one that is marked is at the top in large letters, and under the line are those that follow it. The title has its place, such as 2/5.
+Messages that you sent are yellow and those received blue; words say it too.
 
 | Key | Beacons and messages | A station | Setup |
 | --- | --- | --- | --- |
@@ -29,12 +44,13 @@ received blue; words say it too.
 | 2 | write to the one that is marked: a quick reply or your own text | the same | row 2 |
 | 3 | write to another callsign or service | | row 3 |
 | 4 | beacons: the station's alert, NORMAL, ALWAYS or NEVER | the same | row 4 |
-| 0 | setup | | |
 | 5 | ask the phone for the position; once more: stop | | row 5 |
+| 6 | | | row 6 |
 | 7 | level and counters | | row 7 |
 | 8 | twice: delete the one that is marked | the same | row 8 |
 | 9 | twice: delete all in the list | | |
-| A/B | help for this screen, in all of them; UP / DOWN for the other pages | the same | the same |
+| 0 | setup | | |
+| A/B | help for the screen that is on, except when closing; UP / DOWN for the other pages | the same | the same |
 | EXIT | close the app, see below | back | back |
 
 On the level screen 1 to 4 choose the RX MODE and `*` clears the counters. While typing letters, `#` changes between letters and
@@ -84,7 +100,7 @@ not a whole callsign, such as `PY5`, gets its `*` by itself. An exact callsign w
 
 ## Position from the phone
 
-The app **APRS NG GPS** for Android 8 or newer, in [android](android), gives the radio your position. There is nothing to pair:
+The app **APRS NG GPS**, for Android 8 or newer, gives the radio your position. There is none for the iPhone. There is nothing to pair:
 
 1. On the phone, install [aprs-ng-gps.apk](https://github.com/PP5PK/UV-5R_Mini_Apps/releases/download/aprs-ng-gps-1.0/aprs-ng-gps.apk). Android warns about an unknown source, as it is not from
    the Play Store.
@@ -97,7 +113,7 @@ and POSITION in the setup says `GPS` and its age.
 The phone announces your callsign and position by Bluetooth LE four times a second, and the radio only listens, for up to 15 seconds and until it hears
 them. Bluetooth disturbs the reception, so it is off the rest of the time. The radio takes only an announcement with its own callsign,
 whatever the SSID, and a position of the last 3 minutes. Anyone nearby can read the announcement; it is not encrypted. [ng_phone.h](ng_phone.h) has its
-format, for other programs.
+format, for other programs, and [android](android) is the source of the app.
 
 ## On the main screen
 
@@ -122,15 +138,17 @@ menu shows the name twice, and KEEP RECEIVING is not offered, as the app cannot 
 MENU on a message received, and key 2 or 3 in the lists, open the quick replies: 1 to 6 sends one, 7 or MENU writes your own text, and
 UP / DOWN pick another row. What you send is in the same list:
 
-| State | What it means |
-| --- | --- |
-| WAIT | not sent yet: the channel is busy or a key was pressed just now |
-| SENT | sent, and no ACK yet |
-| ACKED | the other station has it |
-| NOACK | nobody answered, or the radio refused to transmit. MENU, MENU sends it again |
-| REJ | the other station refused it |
+| Marked | Under the line | What it means |
+| --- | --- | --- |
+| TO BE SENT | WAIT | not sent yet: the channel is busy or a key was pressed just now |
+| SENT, WAITING | SENT | sent, and no ACK yet |
+| SENT, ACKED | ACKED | the other station has it |
+| SENT, NO ACK | NOACK | nobody answered, or the radio refused to transmit. Open it, and MENU sends it again |
+| SENT, REFUSED | REJ | the other station refused it |
+| RECEIVED, NEW or READ | NEW, READ | for you |
+| BULLETIN, NEW or READ | NEW, BLN | for everybody |
 
-Without an ACK it goes again after 30 seconds, then every 60. It transmits on the frequency of the setup, not on that of the main
+Without an ACK it goes again after 30 seconds, then every 60, as many times as MSG RETRY says. It transmits on the frequency of the setup, not on that of the main
 screen, and only when there is no packet and no signal on it; a signal that never ends counts as noise after a while. While it
 sends, about a second, it neither receives nor reads the keys. The screen says why when the radio refuses.
 
@@ -147,20 +165,20 @@ What is marked, at first how it is now, happens with EXIT, MENU or after 10 seco
 ## Alerts and messages
 
 An alert turns the screen on and blinks the green LED three times. It has the callsign in large letters and, for a beacon, the distance, the text and
-the digipeater or IGate that it came through. MENU opens the station or answers the message, any other key closes it, and the bar at the bottom is
-the time it still has. Messages for you always give one, also from a station with NEVER.
+the digipeater or IGate that it came through. MENU opens the station or answers the message, any other key closes it. The bar at the bottom is
+the time it still has; with HOLD there is none. Messages for you always give one, also from a station with NEVER.
 It waits while you type. Closed with a key, a message is READ; when its time runs out it stays NEW.
 
 A message without its ACK when the app closes goes on when you open it again.
 
-The last 16 messages are kept with the radio off. The stations are kept only while it is on: after that all are new again. A message
+The last 16 messages are kept with the radio off. The last 24 stations are kept only while it is on: after that all are new again. A message
 repeated by its sender within the hour is not listed twice.
 
 Key 8 deletes the message or station that is marked or open, and key 9 in a list all of them. Both ask to be pressed again within 5
 seconds. A deleted message does not come back when its sender repeats it, but still gets its ACK; one of yours that still waits for its
 ACK is not sent again. A deleted station comes back, as a new one, when it is heard again.
 
-Bulletins, messages to `BLN1` and the like, are for everybody. They are in the list as NEW, then BLN, with no alert and no ACK. A new text of the same
+Bulletins, messages to `BLN1` and the like, are for everybody. They are in the list with no alert and no ACK. A new text of the same
 bulletin takes the place of the one before, and the list has room for the last four.
 
 ## RX MODE
@@ -190,7 +208,9 @@ BAD counts the frames that arrived damaged.
 | `ng_symbol.c` | the names of the symbols |
 | `ng_phone.c` | the position that a phone announces |
 | `android/` | the app for the phone; `build.sh` makes it, without Android Studio |
-| `tests/` | run on a PC: packets, alerts, the whole receiver, what is sent, the screens and keys, and the version numbers |
+| `tests/` | run on a PC: packets, alerts, the whole receiver, what is sent, the phone's position, the screens and keys, and the version numbers. The first lines of each say how |
+
+It is tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 ## License
 

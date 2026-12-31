@@ -1,6 +1,9 @@
 #include "ng_packet.h"
+#ifdef __clang__                         /* small before quick */
+#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+#endif
 
-const char *const PK_WAYS[8] = { "NORTH", "NORTHEAST", "EAST", "SOUTHEAST", "SOUTH", "SOUTHWEST", "WEST", "NORTHWEST" };
+const char PK_WAYS[8][10] = { "NORTH", "NORTHEAST", "EAST", "SOUTHEAST", "SOUTH", "SOUTHWEST", "WEST", "NORTHWEST" };
 
 static int digit(unsigned c) { return c >= '0' && c <= '9'; }
 
@@ -549,3 +552,6 @@ void pk_to_grid(char out[7], int32_t lat, int32_t lon)
 	out[5] = (char)('A' + y % 12000u / 500u);
 	out[6] = 0;
 }
+#ifdef __clang__
+#pragma clang attribute pop
+#endif

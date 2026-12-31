@@ -35,7 +35,7 @@ int  pk_parse(const uint8_t *f, unsigned n, Packet *p, PkMessage *m);
 
 /* m between two positions, and which way b is from a: 0 north, 1 northeast ... 7 northwest */
 uint32_t pk_distance(int32_t lat1, int32_t lon1, int32_t lat2, int32_t lon2, unsigned *way);
-extern const char *const PK_WAYS[8];
+extern const char PK_WAYS[8][10];
 
 /* A Maidenhead locator of 6 or 8 characters: the middle of its square. 0: not one. */
 int  pk_from_grid(const char *grid, int32_t *lat, int32_t *lon);

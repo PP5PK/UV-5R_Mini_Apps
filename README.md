@@ -4,7 +4,7 @@ Apps written or changed by PP5PK for the Baofeng UV-5R Mini running the [Open UV
 
 | App | What it is | Folder |
 | --- | --- | --- |
-| APRS NG | APRS on the radio alone, written from scratch: stations, messages, beacon and alerts, in the app or as a mode of the main screen | [aprs_ng](aprs_ng) |
+| APRS NG | APRS on the radio alone, written from scratch: stations, messages, beacon and alerts, in the app or as a mode of the main screen. An app for Android can give the position | [aprs_ng](aprs_ng) |
 | APRS | Stations, beacons and messages on the radio alone. A phone can give the position, or it is typed | [aprs](aprs) |
 | APRS KISS | Bluetooth KISS TNC for APRSdroid and other APRS apps. 2.40 is the last version | [aprs_kiss](aprs_kiss) |
 

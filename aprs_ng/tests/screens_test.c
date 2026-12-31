@@ -42,8 +42,8 @@ static void row(int r, const char *t, uint16_t c)
 	snprintf(scr[r + 1], sizeof scr[0], "%s", t);
 }
 static int bar_w;
-uint8_t UI_PrintString(const char *t, uint8_t x, uint8_t y, uint16_t c, uint16_t bg, uint8_t k) { char b[24]; int n = snprintf(b, sizeof b, "%s", t); (void)x; (void)bg; if (n > 10 || k != 2) { bad++; printf("WRONG: large: %s\n", t); } while (n && b[n - 1] == ' ') b[--n] = 0; row((y - 18) / 11, b, c); return 0; }
-void ST7735S_FillRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c) { (void)x; (void)w; (void)c; if (y + h > 128 || x + w > 128) { bad++; puts("WRONG: off the screen"); } if (y == 126) { bar_w = x ? x : w; return; } if (h == 1) return; bar_w = 0; for (int i = 1; i < 11; i++) scr[i][0] = 0; }
+uint8_t UI_PrintString(const char *t, uint8_t x, uint8_t y, uint16_t c, uint16_t bg, uint8_t k) { char b[24]; int n = snprintf(b, sizeof b, "%s", t); (void)bg; if (k == 1) { if (n != 1 || y != 115 || scr[10][(x - 2) / 6] != t[0]) { bad++; printf("WRONG key %s\n", t); } return 0; } if (n > 10 || k != 2) { bad++; printf("WRONG: large: %s\n", t); } while (n && b[n - 1] == ' ') b[--n] = 0; row((y - 18) / 11, b, c); return 0; }
+void ST7735S_FillRect(uint8_t x, uint8_t y, uint8_t w, uint8_t h, uint16_t c) { (void)x; (void)w; (void)c; if (y + h > 128 || x + w > 128) { bad++; puts("WRONG: off the screen"); } if (y == 126) { bar_w = x ? x : w; return; } if (h == 1) return; if (w == 1) { if (y != 115 || h != 8 || scr[10][(x - 4) / 6] != ' ') { bad++; puts("WRONG: a line over a letter"); } scr[10][(x - 4) / 6] = '|'; return; } bar_w = 0; for (int i = 1; i < 11; i++) scr[i][0] = 0; }
 void UI_TitleBar(const char *l, const char *r) { snprintf(scr[0], sizeof scr[0], "%-*s%s", (int)(20 - strlen(r)), l, r); if (strlen(l) + strlen(r) > 14) { bad++; printf("WRONG title %s\n", scr[0]); } }
 uint8_t UI_PrintPadded(const char *t, uint8_t x, uint8_t y, uint16_t c, uint16_t bg, uint8_t n) { (void)x; (void)bg; (void)n; row((y - 16) / 11, t, c); return 0; }
 void APP_Notify(void) { notified++; }
@@ -192,7 +192,7 @@ int main(int argc, char **argv)
 	hear("PY5ABC-9", "", "!2607.00S/04950.00W>INDO PARA CURITIBA COM O CARRO NOVO"); see("new", 0, "NEW STATION"); see("who", 1, "PY5ABC-9"); is("light", notified, 1);
 	run(4000); see("gone", 0, "BEACONS"); see("listed", 1, "PY5ABC-9");
 	hear("PY5ABC-9", "PP5DIG-1", "!2607.00S/04950.00W>INDO PARA CURITIBA COM O CARRO NOVO"); is("the same, repeated", s_alert, NO_ALERT);
-	hear("PY5ABC-9", "", "!2607.10S/04950.00W>OI"); see("small move", 0, "BEACON "); keys("M"); see("open", 1, "PY5ABC-9"); see("its rule", 10, "2 WRITE     4 NORMAL"); keys("4"); see("always", 10, "2 WRITE     4 ALWAYS"); keys("4"); see("never", 10, "2 WRITE      4 NEVER"); keys("E");
+	hear("PY5ABC-9", "", "!2607.10S/04950.00W>OI"); see("small move", 0, "BEACON "); keys("M"); see("open", 1, "PY5ABC-9"); see("its rule", 10, "2 WRITE | 4 NORMAL"); keys("4"); see("always", 10, "2 WRITE | 4 ALWAYS"); keys("4"); see("never", 10, "2 WRITE | 4 NEVER"); keys("E");
 	hear("PY5ABC-9", "", "!2617.10S/04950.00W>OI"); is("never", s_alert, NO_ALERT); keys("4"); see("note", 10, "PY5ABC-9: NORMAL"); run(6000); see("note gone", 10, "0 SETUP");
 	s_set.rule = AL_MOVED; s_set.line = 1;
 	hear("PY5ABC-9", "", "!2607.12S/04950.00W>OI"); see("back near its last alert", 10, "0 SETUP"); hear("PY5ABC-9", "", "!2607.40S/04950.00W>OI"); see("0.56 km", 10, "MOV PY5ABC-9"); run(6000);
@@ -209,7 +209,7 @@ int main(int argc, char **argv)
 	keys("E"); see("the next", 2, "PP5XYZ"); run(600); keys("M"); see("reply", 0, "PP5XYZ"); see("quick", 1, " 1 OK"); keys("M"); see("write by MENU", 0, "PP5XYZ"); see("write", 10, "MENU SEND"); keys("E"); see("back to the replies", 7, ">7 WRITE A MESSAGE"); keys("E"); see("and to the message", 4, "QSL, 73"); keys("EMM"); see("from the list", 7, ">7 WRITE A MESSAGE"); keys("7"); see("write by 7", 10, "MENU SEND"); keys("EU"); see("up", 6, ">6 CALL YOU LATER"); keys("DM"); see("write", 10, "MENU SEND"); keys("EE"); see("opened", 4, "QSL, 73"); keys("E"); see("both", 1, "PP5XYZ"); see("both", 3, "RECEIVED, READ"); see("both", 6, "PY5ABC-9  READ");
 	hear("PP5XYZ", "PP5DIG-1", ":PP5PK-7  :QSL, 73{3"); hear("PP5XYZ", "", ":PP5PK-9  :NOT ME{4"); hear("PP5XYZ", "", ":PP5PK-7  :ack5"); hear("PP5XYZ", "", ":PP5PK    :NOT ME"); is("only two", s_set.msgs, 2); is("nothing shown", s_alert, NO_ALERT);
 	keys("*01"); hear("PP5XYZ", "", ":PP5PK-7  :WHILE TYPING"); see("waits", 0, "MY CALLSIGN"); keys("E"); see("then", 0, "NEW MESSAGE"); s_set.msg_time = 1; run(11000); see("10 s", 0, "STATION"); keys("E"); see("still new", 8, "1 NEW MSG: KEY *");
-	keys("*"); see("new", 0, "MESSAGES         1/3"); see("new", 1, "PP5XYZ"); see("new", 3, "RECEIVED, NEW"); see("how many", 10, "1 NEW      * BEACONS"); show("new in the list"); keys("D"); see("the second", 0, "MESSAGES         2/3"); keys("U"); keys("*");
+	keys("*"); see("new", 0, "MESSAGES         1/3"); see("new", 1, "PP5XYZ"); see("new", 3, "RECEIVED, NEW"); see("how many", 10, "NEW: 1 | * BEACONS"); show("new in the list"); keys("D"); see("the second", 0, "MESSAGES         2/3"); keys("U"); keys("*");
 
 	/* sending */
 	keys("E"); s_alert = 0; s_view = V_LIST; s_set.rule = AL_OFF; s_set.own = 0; s_set.msg_time = 5; changed(); run(20000);
@@ -272,8 +272,8 @@ int main(int argc, char **argv)
 	hear("PY5LT-9", "", "!2523.10S/04947.50W>090/038/A=003000A LONG TEXT OF FIFTY SIX LETTERS THAT NEEDS ALL ROWS HERE"); run(100); show("crowded card"); see("direct", 10, "HEARD DIRECTLY"); keys("E"); keys("M"); show("station"); see("station", 1, "PY5LT-9"); keys("E");
 	hear("PP5DIG-1", "", "}PY5FAR-9>APRS,TCPIP,PP5DIG-1*:!2523.10S/04947.50W-PELA INTERNET"); run(100); show("by an IGate"); see("IGate", 10, "IGATE PP5DIG-1"); keys("E"); hear("PP5MFA", "", ":PP5PK-7  :BOM DIA DANIEL, TUDO CERTO COM O RADIO NOVO?{91"); s_set.msg_time = 1; run(100); is("its bar", bar_w > 95, 1); show("message card"); s_set.msg_time = 5; keys(" E"); keys("*"); show("list of messages"); s_msg = 0; keys("M"); show("message opened"); keys("E*"); s_set.rule = AL_OFF; show("list of stations"); s_list->n = 0; seal(); while (s_set.msgs) drop_msg(0, false); s_view = V_LIST; run(9000); }
 	/* help */
-	for (int q = 0; q < HELPS; q++) { int l = 1; for (const char *c = HELP[q]; *c; c++) l += *c == '\n'; if (l > 9) is("rows of a help page", l, 9); }
-	{ s_view = V_LIST; keys("H"); see("help", 0, "BEACONS"); for (int q = 0; q < HELPS; q++) { show("help page"); see("foot", 10, "UP/DOWN PAGE    EXIT"); is("no page is empty", scr[8][0] != 0, 1); keys("D"); } see("round", 0, "BEACONS"); keys("H"); see("back", 0, "BEACONS"); see("back", 9, "RX"); keys("0*H"); see("its own", 0, "ALERTS"); keys("E"); see("the same page", 0, "ALERTS"); see("the same page", 1, ">1 BEACONS"); keys("E0"); keys("1****#12H"); see("typing", 0, "TYPING"); keys("345M"); keys("E"); see("what was typed", 3, "PP512_"); keys("EE"); s_view = V_LIST; }
+	{ int l = 1, pages = 1; for (const char *c = HELP; *c; c++) { l = *c == '\f' ? 1 : l + (*c == '\n'); pages += *c == '\f'; if (l > 9) is("rows of a help page", l, 9); } is("help pages", pages, HELPS); }
+	{ s_view = V_LIST; keys("H"); see("help", 0, "BEACONS"); for (int q = 0; q < HELPS; q++) { show("help page"); see("foot", 10, "UP/DOWN PAGE | EXIT"); is("no page is empty", scr[8][0] != 0, 1); keys("D"); } see("round", 0, "BEACONS"); keys("H"); see("back", 0, "BEACONS"); see("back", 9, "RX"); keys("0*H"); see("its own", 0, "ALERTS"); keys("E"); see("the same page", 0, "ALERTS"); see("the same page", 1, ">1 BEACONS"); keys("E0"); keys("1****#12H"); see("typing", 0, "TYPING"); keys("345M"); keys("E"); see("what was typed", 3, "PP512_"); keys("EE"); s_view = V_LIST; }
 
 	/* as a mode of the main screen */
 	keys("EE"); if (open_app) { APP_USER.leave(); open_app = false; } s_mode = false; flash_no = 0; s_set.rule = AL_ALL; seal();
