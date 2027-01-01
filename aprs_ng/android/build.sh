@@ -9,7 +9,7 @@ set -euo pipefail
 key=$(realpath -m "$1"); out=$(realpath -m "$2"); ready=${3:+$(realpath "$3")}
 [ -n "${UNSIGNED:-}" ] || : "${KEY_PASS:?}"
 cd "$(dirname "$(realpath "$0")")"
-NAME=1.0 CODE=1
+NAME=1.1 CODE=2
 AAPT=8.13.2-14304508 R8=8.13.19 SIG=8.13.2 ANDROID=15-robolectric-14663667
 google=https://dl.google.com/dl/android/maven2/com/android/tools
 central=https://repo.maven.apache.org/maven2/org/robolectric/android-all

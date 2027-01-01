@@ -13,9 +13,10 @@ the radio.
 - QSY: the frequency that a beacon gives, on the other side of the radio with one key
 - Alerts for messages and, by your own rules, for beacons
 - Your position typed, as a grid locator, or from an Android phone
+- A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.13, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.14, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -28,7 +29,7 @@ This is version 1.13, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the
 > connected, and not as a mode of the main screen.
 
 **Contents:** [First steps](#first-steps) | [Keys](#keys) | [Messages](#messages) | [Beacons and alerts](#beacons-and-alerts) | [QSY](#qsy) |
-[Setup](#setup) | [Position from the phone](#position-from-the-phone) | [Closing](#closing) | [On the main screen](#on-the-main-screen) | [Reception](#reception) |
+[Setup](#setup) | [Position and time from the phone](#position-and-time-from-the-phone) | [Closing](#closing) | [On the main screen](#on-the-main-screen) | [Reception](#reception) |
 [For developers](#for-developers)
 
 ## First steps
@@ -147,7 +148,7 @@ When the marked station gives a frequency to talk on, the list and the open stat
 
 ## Setup
 
-Key 0 in a list. `*` goes to the next of the three pages.
+Key 0 in a list. `*` goes to the next of the four pages.
 
 ### STATION
 
@@ -195,19 +196,32 @@ stop. Left empty it is NONE.
 | 7 BULLETINS | ON: bulletins go to the messages | ON |
 | 8 PHONE GPS | when the phone is asked for the position: only with KEY 5, at the OPENING of the app too, or before BEACONS that go by themselves | KEY 5 |
 
-## Position from the phone
+### CLOCK
 
-The app **APRS NG GPS**, for Android 8 or newer, gives the radio your position. There is nothing to pair. There is none for the iPhone.
+| Row | What it is |
+| --- | --- |
+| 1 TIME | the day and the time, two digits each: day, month, hour, minute. The phone sets it too |
+
+The radio has no clock of its own. Once set, the app goes on counting until the radio is turned off.
+
+- The lists show the time in the line with the frequency, in the place of the RX MODE.
+- A message shows when it came or was written, such as 14:32, and the day when it was not today. Open, it shows both. This is kept with the radio off.
+- The marked station, and the open one, show when they were last heard.
+- Without the clock there are ages in their place, such as `NOW` or `20M`.
+
+## Position and time from the phone
+
+The app **APRS NG GPS**, for Android 8 or newer, gives the radio your position and, since its version 1.1, the time. There is nothing to pair. There is none for the iPhone.
 
 1. On the phone, install [aprs-ng-gps.apk](https://github.com/PP5PK/UV-5R_Mini_Apps/releases/download/aprs-ng-gps-1.0/aprs-ng-gps.apk). Android warns about
    an unknown source, as it is not from the Play Store.
 2. Type your callsign, press Start and allow what it asks for. It goes on with the screen off, until you press Stop.
-3. On the radio, press 5 in a list. It says `POSITION RECEIVED`.
+3. On the radio, press 5 in a list. It says `POSITION AND TIME`, or `POSITION RECEIVED` from version 1.0.
 
 PHONE GPS in the setup lets the radio ask by itself. The position takes the place of the one typed, and POSITION in the setup says `GPS` and its age.
 
 > [!NOTE]
-> The phone announces your callsign and position by Bluetooth LE four times a second. The announcement is not encrypted, and anyone nearby can read it.
+> The phone announces your callsign, your position and the time by Bluetooth LE four times a second. The announcement is not encrypted, and anyone nearby can read it.
 
 The radio only listens, for up to 15 seconds and until it hears the phone. Bluetooth disturbs the reception, so it is off the rest of the time. The radio
 takes only an announcement with its own callsign, whatever the SSID, and a position of the last 3 minutes.

@@ -2,9 +2,9 @@ package net.pp5pk.aprsng;
 
 import java.nio.charset.StandardCharsets;
 
-/** What the radio reads, after the company 0xFFFF: see ng_phone.h. */
+/** What the radio reads, after the companies 0xFFFF and 0xFFFE: see ng_phone.h. */
 final class Announcement {
-	static final int COMPANY = 0xFFFF;
+	static final int COMPANY = 0xFFFF, COMPANY_TIME = 0xFFFE;
 	private static final int NONE = 255;
 
 	private Announcement() { }
@@ -30,6 +30,14 @@ final class Announcement {
 		put(b, 4, (int) Math.round(lat * 100000));
 		put(b, 8, (int) Math.round(lon * 100000));
 		System.arraycopy(c, 0, b, 12, c.length);
+		return b;
+	}
+
+	/** The phone's clock in its time zone, in seconds since 1970. */
+	static byte[] time(long ms, java.util.TimeZone zone) {
+		byte[] b = new byte[4];
+
+		put(b, 0, (int) ((ms + zone.getOffset(ms)) / 1000));
 		return b;
 	}
 

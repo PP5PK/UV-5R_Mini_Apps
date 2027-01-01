@@ -29,12 +29,14 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import java.util.TimeZone;
+
 /** Keeps the position and announces it, also with the screen off, until it is stopped. */
 public final class PositionService extends Service implements LocationListener {
 	enum State { OFF, WAIT, ON, BLUETOOTH_OFF, LOCATION_OFF, CANNOT, NO_PERMISSION }
 
 	static final String STOP = "stop", CALL = "call", PREFS = "aprs_ng";
-	private static final long EVERY_MS = 20000, LOOK_MS = 10000, GPS_WINS_MS = 90000;
+	private static final long EVERY_MS = 20000, LOOK_MS = 5000, GPS_WINS_MS = 90000;
 	private static final int NOTE = 1;
 
 	/* what the screen shows; all on the main thread */
@@ -47,7 +49,7 @@ public final class PositionService extends Service implements LocationListener {
 	private LocationManager locations;
 	private BluetoothLeAdvertiser advertiser;
 	private AdvertisingSet set;
-	private boolean announcing;
+	private boolean announcing, noTime;     // noTime: this phone has no room for it
 	private String call;
 	private State shown;
 
@@ -62,7 +64,10 @@ public final class PositionService extends Service implements LocationListener {
 					error = 0;
 				} else {
 					announcing = false;
-					error = status;
+					if (status == ADVERTISE_FAILED_DATA_TOO_LARGE && !noTime)
+						noTime = true;
+					else
+						error = status;
 				}
 				look();
 			});
@@ -235,8 +240,12 @@ public final class PositionService extends Service implements LocationListener {
 	}
 
 	private void announce(BluetoothAdapter a) {
-		AdvertiseData d = new AdvertiseData.Builder().addManufacturerData(Announcement.COMPANY,
-			Announcement.of(call, last.getLatitude(), last.getLongitude(), age(last))).build();
+		AdvertiseData.Builder what = new AdvertiseData.Builder().addManufacturerData(Announcement.COMPANY,
+			Announcement.of(call, last.getLatitude(), last.getLongitude(), age(last)));
+
+		if (!noTime)
+			what.addManufacturerData(Announcement.COMPANY_TIME, Announcement.time(System.currentTimeMillis(), TimeZone.getDefault()));
+		AdvertiseData d = what.build();
 
 		try {
 			if (set != null) {
@@ -259,6 +268,11 @@ public final class PositionService extends Service implements LocationListener {
 			state = State.NO_PERMISSION;
 		} catch (IllegalArgumentException | IllegalStateException e) {
 			announcing = false;
+			if (!noTime && e instanceof IllegalArgumentException) {
+				noTime = true;               // too long for it, perhaps
+				announce(a);
+				return;
+			}
 			error = -2;
 		}
 	}

@@ -25,7 +25,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.13"
+#define APP_VERSION "1.14"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -40,20 +40,12 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define STATIONS  24u
 #define MESSAGES  16u
 #define CALLS     20u
-#define SAVE_KEY  0x474E3034u            /* "40NG": the layout of Saved */
-#define SAVE_06   0x474E3033u            /* 0.6 to 0.10: Saved without more */
-#define SAVE_05   0x474E3032u            /* 0.5: Saved without tx and more */
-#define SAVE_OLD  0x474E3031u            /* 0.1 to 0.4: Radio alone */
-#define KEPT_KEY  0x4B4E3039u
+#define SAVE_KEY  0x474E3035u            /* "50NG": the layout of Saved */
+#define SAVE_11   0x474E3034u            /* 1.0 to 1.13: Saved without at */
+#define KEPT_KEY  0x4B4E3041u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
-
-typedef struct {
-	uint32_t freq;                       /* 10 Hz */
-	int32_t  lat, lon;                   /* 1/100 minutes */
-	uint8_t  has_pos, mode, spare[2];
-} RadioSet;
 
 typedef struct {
 	uint32_t freq;
@@ -67,12 +59,10 @@ typedef struct {
 	uint8_t  calls, msgs;                /* how many there are of each */
 	char     call[PK_CALL];              /* "" not set */
 } Settings;
-static const char SYMBOL_07[7] = "[>-b;s";       /* 0.6 and 0.7 had these six and saved which */
-static const uint8_t EVERY_06[5] = { 0, 10, 15, 30, 60 };   /* 0.6 to 0.10 had these and saved which */
 #define EVERY_MAX 180u                   /* minutes */
 #define BCN_N 8u
 #define MSG_N 6u
-#define TIME_10 0x80u                    /* set with both since 0.10; until then they were places in 3, 5, 10 and 10, 30, 0 */
+#define TIME_10 0x80u                    /* set with both, since 0.10 */
 static const uint8_t BCN_S[BCN_N] = { 2, 3, 5, 7, 10, 15, 20, 30 }, MSG_S[MSG_N] = { 5, 10, 15, 30, 60, 0 };   /* 0: until a key */
 
 #define TEXT_LEN  60u                    /* of a message typed here; APRS takes 67 */
@@ -98,7 +88,7 @@ typedef struct {                         /* what the flash keeps */
 	struct {
 		uint16_t no;                 /* of the last message sent */
 		uint16_t delay;              /* TX DELAY, ms */
-		uint8_t  symbol, path, every_06, retry, low, table;   /* symbol: its code. table: / or \, or an overlay */
+		uint8_t  symbol, path, spare, retry, low, table;   /* symbol: its code. table: / or \, or an overlay */
 		char     text[BEACON_LEN + 1u];
 		char     reply[REPLIES][REPLY_LEN + 1u];
 	} tx;
@@ -107,6 +97,7 @@ typedef struct {                         /* what the flash keeps */
 		char     path[SN_PATH];      /* the one typed */
 		uint8_t  no_bln, phone, miles, spare;   /* phone: a PH_ value; miles: and MPH and feet */
 	} more;
+	uint32_t at[MESSAGES];               /* when each message came or was written, by clock(); 0: not known */
 } Saved;
 _Static_assert(offsetof(Saved, more) == 1892u, "as 0.6 to 0.10 saved it");
 _Static_assert(sizeof(Saved) <= 4076u, "one record of the system's store");
@@ -131,6 +122,7 @@ typedef struct {
 	struct { uint32_t is, ms; } gone[MESSAGES]; /* messages deleted here: what they were and when they came */
 	uint32_t gone_at;
 	uint32_t pos_ms;                     /* when the phone gave the position; 0: typed */
+	uint32_t zero;                       /* the clock: what it was when gAppsUptimeMs was 0; 0: not set */
 	Saved    v;
 	Station  s[STATIONS];                /* the newest first */
 } Kept;
@@ -160,7 +152,7 @@ typedef struct {
 	} say[6];                            /* as a mode: what the main screen's last line shows, one after the other */
 } Work;
 
-enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_LAT, V_LON, V_HOURS, V_KM, V_EVERY, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
+enum { V_LIST, V_STATION, V_MSGS, V_MSG, V_SETUP, V_MODE, V_FREQ, V_TIME, V_LAT, V_LON, V_HOURS, V_KM, V_EVERY, V_CALL, V_GRID, V_ADD, V_OVER, V_TO,
 	V_TEXT, V_BTEXT, V_PTEXT, V_RTEXT, V_CALLS, V_REPLY, V_REPLIES, V_LEVEL, V_HELP, V_SYMBOL, V_PATH, V_BT, V_BYE };
 enum { PH_KEY, PH_OPENING, PH_BEACONS, PHONES };   /* when the phone is asked for the position, besides with key 5 */
 enum { P_NONE, P_WIDE1, P_WIDE12, P_TYPED, PATHS };
@@ -180,7 +172,7 @@ static uint32_t s_over_was;
 static bool     s_on;                    /* capturing */
 static const char *s_why;                /* it does not receive because */
 static bool     s_bt_link;               /* somebody was connected when it opened */
-static uint8_t  s_view, s_top, s_sel_row;
+static uint8_t  s_view, s_sel_row;
 static char     s_sel[PK_CALL];          /* the station marked: it stays marked when the list moves */
 static bool     s_full, s_dirty;
 #define s_save (s_list->unsaved)
@@ -633,6 +625,71 @@ static unsigned unread(void)
 	return n;
 }
 
+/* ---- the clock: seconds since 1970 in the local time zone. The radio has none: the phone or the user sets it, and it is lost when the radio
+ * goes off. */
+static uint32_t clock_at(uint32_t ms) { return s_list->zero ? s_list->zero + ms / 1000u : 0; }   /* 0: not set */
+
+static void clock_set(uint32_t t)
+{
+	if (t < 1767225600u)                     /* 2026: the phone has none either */
+		return;
+	s_list->zero = t - gAppsUptimeMs / 1000u;
+	for (unsigned i = 0; i < s_set.msgs; i++)
+		if (!s_list->v.at[i] && !(s_list->v.msgs[i].flags & M_OLD))
+			s_list->v.at[i] = clock_at(s_list->v.msgs[i].ms);   /* they came before it was set */
+	seal();
+}
+
+static unsigned month_days(unsigned m, bool leap) { return m == 1u ? 28u + leap : 30u + ((m + 1u + (m + 1u) / 8u) & 1u); }   /* m: from 0 */
+
+static unsigned day_month(uint32_t t, unsigned *month)   /* the day, from 1; the month, from 0 */
+{
+	uint32_t d = t / 86400u, y = 2u;             /* 1970 is the second after a leap year */
+
+	for (; d >= 365u + !(y % 4u); y++)
+		d -= 365u + !(y % 4u);
+	for (*month = 0; d >= month_days(*month, !(y % 4u)); ++*month)
+		d -= month_days(*month, !(y % 4u));
+	return d + 1u;
+}
+
+static char *put_2(char *o, unsigned v)
+{
+	*o++ = (char)('0' + v / 10u % 10u);
+	*o++ = (char)('0' + v % 10u);
+	*o = 0;
+	return o;
+}
+
+static char *put_date(char *o, uint32_t t)   /* 31DEC */
+{
+	unsigned m, d = day_month(t, &m);
+
+	o = put_2(o, d);
+	for (unsigned i = 0; i < 3u; i++)
+		*o++ = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"[m * 3u + i];
+	*o = 0;
+	return o;
+}
+
+static char *put_hour(char *o, uint32_t t, bool tight)   /* 14:32, or 1432 */
+{
+	o = put_2(o, t / 3600u % 24u);
+	if (!tight)
+		o = put(o, ":");
+	return put_2(o, t / 60u % 60u);
+}
+
+static void put_when(char *o, uint32_t t, bool tight)   /* the time if it is of today, or the day */
+{
+	uint32_t now = clock_at(gAppsUptimeMs);
+
+	if (now && t / 86400u == now / 86400u)
+		put_hour(o, t, tight);
+	else
+		put_date(o, t);
+}
+
 static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t flags)
 {
 	Msg *m = s_list->v.msgs;
@@ -644,8 +701,11 @@ static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t 
 	else
 		for (last = MESSAGES - 1u; last && (m[last].flags & (M_OUT | M_ENDED)) == M_OUT; last--)
 			;                            /* the oldest makes room, but not one that still waits for its ACK */
-	for (unsigned i = last; i; i--)
+	for (unsigned i = last; i; i--) {
 		m[i] = m[i - 1u];
+		s_list->v.at[i] = s_list->v.at[i - 1u];
+	}
+	s_list->v.at[0] = clock_at(gAppsUptimeMs);
 	memset(&m[0], 0, sizeof m[0]);
 	put(m[0].call, call);
 	put(m[0].text, text);
@@ -958,13 +1018,10 @@ static void load(void)
 {
 	const StorageFeature_t *st = store();
 	Saved *v = &s_list->v;
-	RadioSet old;
 
 	if (!st || st->load(SAVE_KEY, v, sizeof *v) != sizeof *v) {
 		tx_first(v);
-		if (st && st->load(SAVE_06, v, offsetof(Saved, more)) == offsetof(Saved, more))
-			v->more.every = EVERY_06[v->tx.every_06 % 5u];
-		else if (st && st->load(SAVE_05, v, offsetof(Saved, tx)) != offsetof(Saved, tx))
+		if (!st || st->load(SAVE_11, v, offsetof(Saved, at)) != offsetof(Saved, at))
 			v->set.freq = 0;
 	}
 	if (!st || v->set.freq < 13000000u || v->set.freq > 17400000u || v->set.calls > CALLS || v->set.msgs > MESSAGES) {
@@ -976,27 +1033,14 @@ static void load(void)
 		v->set.moved_by = 5;
 		v->set.bcn_time = 2 | TIME_10;       /* 5 s */
 		v->set.msg_time = 5 | TIME_10;       /* HOLD */
-		if (st && st->load(SAVE_OLD, &old, sizeof old) == sizeof old && old.freq >= 13000000u && old.freq <= 17400000u) {
-			v->set.freq = old.freq;
-			v->set.lat = old.lat;
-			v->set.lon = old.lon;
-			v->set.has_pos = old.has_pos;
-			v->set.mode = old.mode;
-		}
 	}
 	v->set.mode %= MODES;
 	v->set.rule %= AL_RULES;
-	if (!(v->set.bcn_time & TIME_10))
-		v->set.bcn_time = "\1\2\4"[v->set.bcn_time % 3u];
-	if (!(v->set.msg_time & TIME_10))
-		v->set.msg_time = "\1\3\5"[v->set.msg_time % 3u];
 	v->set.bcn_time = (uint8_t)((v->set.bcn_time & ~TIME_10) % BCN_N | TIME_10);
 	v->set.msg_time = (uint8_t)((v->set.msg_time & ~TIME_10) % MSG_N | TIME_10);
 	v->set.call[PK_CALL - 1u] = 0;
-	if (!v->tx.table) {
-		v->tx.symbol = (uint8_t)SYMBOL_07[v->tx.symbol % 6u];
+	if (!v->tx.table)
 		v->tx.table = '/';
-	}
 	v->tx.path %= PATHS;
 	v->more.phone %= PHONES;
 	v->more.miles &= 1u;
@@ -1251,13 +1295,13 @@ static void note_beacon(const Packet *p, unsigned why)
 }
 
 /* Pages of nine rows; title() has their names. A/B opens the one of the screen that is on. */
-enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_PHONE, H_LEVEL, H_MAIN, HELPS };
-static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "PHONE GPS", "LEVEL",
+enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_CLOCK, H_PHONE, H_LEVEL, H_MAIN, HELPS };
+static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "CLOCK", "PHONE GPS", "LEVEL",
 	"MAIN SCR." };
 
 static const char VIEW_NAME[V_BYE + 1u][13] = {
 	[V_LIST] = "BEACONS", [V_STATION] = "STATION", [V_MSGS] = "MESSAGES", [V_MSG] = "MESSAGE", [V_MODE] = "RX MODE",
-	[V_FREQ] = "FREQUENCY", [V_LAT] = "LATITUDE", [V_LON] = "LONGITUDE", [V_HOURS] = "NEW AFTER", [V_KM] = "MOVED BY",
+	[V_FREQ] = "FREQUENCY", [V_TIME] = "TIME", [V_LAT] = "LATITUDE", [V_LON] = "LONGITUDE", [V_HOURS] = "NEW AFTER", [V_KM] = "MOVED BY",
 	[V_EVERY] = "BEACON EVERY", [V_PATH] = "PATH", [V_PTEXT] = "PATH", [V_CALL] = "MY CALLSIGN", [V_GRID] = "LOCATOR",
 	[V_ADD] = "ADD CALL", [V_OVER] = "OVERLAY", [V_SYMBOL] = "SYMBOL", [V_BT] = "BLUETOOTH", [V_TO] = "MESSAGE TO",
 	[V_BTEXT] = "BEACON TEXT", [V_RTEXT] = "REPLY", [V_REPLIES] = "REPLIES", [V_CALLS] = "CALL LIST", [V_LEVEL] = "LEVEL",
@@ -1299,7 +1343,11 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 		ink(r, COLOR_WARN);
 	} else {
 		o = put_freq(put(L(r), s_active ? "BUSY " : "RX   "), s_set.freq);
-		put(put(o, " "), MODE_NAME[s_set.mode]);
+		o = put(o, " ");
+		if (s_list->zero)
+			put_hour(o, clock_at(gAppsUptimeMs), false);
+		else
+			put(o, MODE_NAME[s_set.mode]);
 		ink(r, s_active ? COLOR_RX : COLOR_DIM);
 	}
 }
@@ -1407,9 +1455,12 @@ static void draw_list(void)
 		big(0, s->p.call, COLOR_RX);
 		if (!put_way(b, &s->p, true))
 			put(b, s->p.kind == PK_OBJECT ? "OBJECT" : "NO DISTANCE");
-		o = put_col(L(2), b, 16);
-		put_age(b, s->ms);
-		put_right(o, b, 4);
+		o = put_col(L(2), b, 15);
+		if (s_list->zero)
+			put_when(b, clock_at(s->ms), o > L(2) + 14 && o[-1] != ' ');
+		else
+			put_age(b, s->ms);
+		put_right(o, b, (unsigned)(L(2) + 20 - o));
 		ink(2, C_GRAY);
 		(void)wrap(3, 4, s->p.text);
 		s_rule = 5;
@@ -1451,14 +1502,18 @@ static void draw_msgs(void)
 		put_n(put(put_n(L(-1), s_msg + 1u), "/"), s_set.msgs);
 	for (r = 0; r < 4u && s_msg + r < s_set.msgs; r++) {
 		const Msg *m = &s_list->v.msgs[s_msg + r];
+		uint32_t at = s_list->v.at[s_msg + r];
+		bool nine = r && length(m->call) > 8u;   /* little room */
 
-		if (m->flags & M_OLD)
+		if (at)
+			put_when(b, at, nine && length(msg_state(m)) > 4u);
+		else if (m->flags & M_OLD)
 			put(b, "--");
 		else
 			put_age(b, m->ms);
 		if (r) {
-			o = put_col(put_col(L(r + 4u), m->call, 10), msg_state(m), 5);
-			put_right(o, b, 5);
+			o = put_col(put_col(L(r + 4u), m->call, nine ? 10 : 9), msg_state(m), 5);
+			put_right(o, b, (unsigned)(L(r + 4u) + 20 - o));
 			ink((int)r + 4, msg_ink(m));
 			continue;
 		}
@@ -1492,16 +1547,22 @@ static void draw_msgs(void)
 static void draw_msg(void)
 {
 	const Msg *m = &s_list->v.msgs[s_msg];
+	uint32_t at = s_list->v.at[s_msg];
 	unsigned r = 3;
 	char b[16], *o;
 
 	put_n(put(put_n(L(-1), s_msg + 1u), "/"), s_set.msgs);
-	put(m->flags & M_BLN ? put(b, "BULLETIN ") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED FROM" : m->tries ? "SENT TO" : "SEND TO");
-	o = put_col(L(0), b, 15);
-	b[0] = 0;
-	if (!(m->flags & M_OLD))
-		put_age(b, m->ms);
-	put_right(o, b, 5);
+	if (at) {                                /* the day and the time: 11 characters */
+		put(m->flags & M_BLN ? put(b, "BLN") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED" : m->tries ? "SENT TO" : "SEND TO");
+		put_hour(put(put_date(put_col(L(0), b, 9), at), " "), at, false);
+	} else {
+		put(m->flags & M_BLN ? put(b, "BULLETIN ") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED FROM" : m->tries ? "SENT TO" : "SEND TO");
+		o = put_col(L(0), b, 15);
+		b[0] = 0;
+		if (!(m->flags & M_OLD))
+			put_age(b, m->ms);
+		put_right(o, b, 5);
+	}
 	ink(0, COLOR_DIM);
 	big(1, m->call, msg_ink(m));
 	if (m->flags & M_OUT) {
@@ -1606,7 +1667,10 @@ static void draw_station(void)
 
 	if (!s_list->n)
 		return;
-	put_age(L(-1), s->ms);
+	if (s_list->zero)
+		put_when(L(-1), clock_at(s->ms), false);
+	else
+		put_age(L(-1), s->ms);
 	draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
 	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
@@ -1645,7 +1709,7 @@ static void draw_alert(void)                 /* any key closes it, MENU opens or
 		draw_packet(&s_w->al, 0, 9);
 }
 
-static const uint8_t PAGE_ROWS[3] = { 8, 8, 8 };
+static const uint8_t PAGE_ROWS[4] = { 8, 8, 8, 1 };
 static const char PATH_NAME[P_TYPED][8] = { "NONE", "WIDE1-1", "WIDE1+2" };
 static const char PATH_OF[P_TYPED][16] = { "", "WIDE1-1", "WIDE1-1,WIDE2-1" };
 static const char RULE_NAME[AL_RULES][6] = { "ALL", "NEW", "MOVED", "OFF" };
@@ -1668,7 +1732,7 @@ static void draw_setup(void)
 	char b[14], far[SY_NAME], *o;
 	unsigned n;
 
-	put(put_n(L(-1), s_page + 1u), "/3");
+	put(put_n(L(-1), s_page + 1u), "/4");
 	if (s_page == 0) {
 		setup_row(0, 0, "CALL", s_set.call[0] ? s_set.call : "NONE");
 		put(b, s_set.has_pos ? "" : "NONE");
@@ -1736,6 +1800,12 @@ static void draw_setup(void)
 			default: put(L(8), "ONLY THE CALL LIST");
 			}
 		ink(8, COLOR_INFO);
+	} else if (s_page == 3u) {
+		put(b, "NOT SET");
+		if (s_list->zero)
+			put_hour(put(put_date(b, clock_at(gAppsUptimeMs)), " "), clock_at(gAppsUptimeMs), false);
+		setup_row(0, 0, "TIME", b);
+		(void)wrap(2, 8, "KEY 5 IN THE LISTS GETS IT FROM THE PHONE. IT IS LOST WHEN THE RADIO IS OFF.");
 	} else {
 		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
 		put_freq(b, s_set.freq);
@@ -1903,25 +1973,25 @@ static void draw_mode(void)
 
 static void draw_typing(void)
 {
-	unsigned whole = s_view == V_LAT ? 2u : 3u, all = s_view == V_FREQ ? 6u : whole + 4u;
+	unsigned whole = s_view == V_LAT ? 2u : 3u, all = s_view == V_FREQ ? 6u : s_view == V_TIME ? 8u : whole + 4u;
 	char *o = L(2);
 
 	for (unsigned i = 0; i < all; i++) {
-		if (i == whole)
-			*o++ = '.';
+		if (s_view != V_TIME ? i == whole : i && !(i % 2u))
+			*o++ = s_view != V_TIME ? '.' : "/ :"[i / 2u - 1u];
 		*o++ = i < s_typed ? s_type[i] : '_';
 	}
 	*o = 0;
 	if (s_view == V_FREQ)
 		put(o, " MHZ");
-	else
+	else if (s_view != V_TIME)
 		put(o, s_view == V_LAT ? (s_neg ? " SOUTH" : " NORTH") : (s_neg ? " WEST" : " EAST"));
 	ink(2, COLOR_ACCENT);
 	if (s_bad) {
-		tell(4, s_view == V_FREQ ? "ONLY 130 TO 174" : s_view == V_LAT ? "0 TO 90 DEGREES" : "0 TO 180 DEGREES", COLOR_WARN);
+		tell(4, s_view == V_TIME ? "NO SUCH DAY OR TIME" : s_view == V_FREQ ? "ONLY 130 TO 174" : s_view == V_LAT ? "0 TO 90 DEGREES" : "0 TO 180 DEGREES", COLOR_WARN);
 	} else
-		put(L(4), s_view == V_FREQ ? "TYPE 6 DIGITS" : "DECIMAL DEGREES");
-	if (s_view != V_FREQ)
+		put(L(4), s_view == V_TIME ? "DAY/MONTH HOUR:MIN." : s_view == V_FREQ ? "TYPE 6 DIGITS" : "DECIMAL DEGREES");
+	if (s_view >= V_LAT)
 		put(L(6), s_view == V_LAT ? "UP/DOWN NORTH/SOUTH" : "UP/DOWN EAST/WEST");
 	put(L(7), "* DELETES");
 	tell(9, "MENU OK | EXIT BACK", COLOR_DIM);
@@ -1988,6 +2058,7 @@ static const char HELP[] =
 	"6 WHOLE SCREEN, LINE\n7 8 TIME ON SCREEN\f"
 	"1 MODE: COMPARE WITH\n KEY 7 OF THE LISTS\n2 FREQ: SIX DIGITS\n3 AGAIN WITH NO ACK\n4 DELAY: MORE IF NOT\n HEARD\n6 KM OR MILES\n"
 	"8 WHEN TO ASK THE\n PHONE THE POSITION\f"
+	"1 DAY AND TIME, TWO\n DIGITS EACH\nMESSAGES KEEP THEIRS\nWITH THE RADIO OFF.\f"
 	"PUT THE APP APRS NG\nGPS ON THE PHONE,\nTYPE YOUR CALL THERE\nAND START IT. THEN\nPRESS 5 HERE.\nNOTHING TO PAIR.\n"
 	"WHILE IT ASKS, THE\nRECEPTION IS WORSE.\f"
 	"HEARD: PACKETS\nOK: DECODED, AND %\nFIX: MENDED ONES\n1-4 CHOOSE THE MODE\nLOST: OVER 3% IS BAD\nAUDIO: NEAR 0 IS BAD\nBAD: DAMAGED ONES\n* CLEARS THEM\f"
@@ -2159,6 +2230,7 @@ static void compose(void)
 	case V_SETUP:   draw_setup(); break;
 	case V_MODE:    draw_mode(); break;
 	case V_FREQ:
+	case V_TIME:
 	case V_LAT:
 	case V_LON:     draw_typing(); break;
 	case V_LEVEL:   draw_level(); break;
@@ -2325,7 +2397,7 @@ static bool ph_start(uint32_t ms)
 	return s_ph;
 }
 
-static void ph_got(int32_t lat, int32_t lon)
+static void ph_got(int32_t lat, int32_t lon, bool time)
 {
 	int32_t a = lat - s_set.lat, b = lon - s_set.lon;
 	bool far = !s_set.has_pos || a > 5 || a < -5 || b > 5 || b < -5;   /* 100 m: worth a writing to the flash */
@@ -2334,7 +2406,7 @@ static void ph_got(int32_t lat, int32_t lon)
 	s_set.lon = lon;
 	s_set.has_pos = 1;
 	s_list->pos_ms = gAppsUptimeMs ? gAppsUptimeMs : 1u;
-	note("POSITION RECEIVED");
+	note(time ? "POSITION AND TIME" : "POSITION RECEIVED");
 	if (far && !s_mode)                      /* a mode has to end to save: with the next message */
 		changed();
 	else
@@ -2345,6 +2417,7 @@ static void ph_tick(void)
 {
 	uint32_t now = gAppsUptimeMs, every = s_more.every * 60000u, ms;
 	int32_t lat, lon;
+	uint32_t time;
 	BT_LeReport_t r;
 
 	if (!s_ph) {
@@ -2361,11 +2434,12 @@ static void ph_tick(void)
 		return;
 	}
 	for (unsigned i = 0; i < 16u && BT_LePoll(&r); i++) {
-		int what = ph_heard(r.data, r.len, s_set.call, &lat, &lon);
+		int what = ph_heard(r.data, r.len, s_set.call, &lat, &lon, &time);
 
+		clock_set(time);
 		if (what == PH_POSITION) {
 			ph_stop();
-			ph_got(lat, lon);
+			ph_got(lat, lon, time != 0);
 			return;
 		}
 		if (what)
@@ -2579,7 +2653,7 @@ static void set_mode(unsigned m)
 
 static void typing_key(KEY_Code_t k, int d)
 {
-	unsigned all = s_view == V_LON ? 7u : 6u;
+	unsigned all = s_view == V_TIME ? 8u : s_view == V_LON ? 7u : 6u;
 	uint32_t v = 0;
 	int32_t p;
 
@@ -2592,17 +2666,31 @@ static void typing_key(KEY_Code_t k, int d)
 		if (s_typed)
 			s_typed--;
 		s_bad = false;
-	} else if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_view != V_FREQ)
+	} else if ((k == KEY_ACT_UP || k == KEY_ACT_DOWN) && s_view >= V_LAT)
 		s_neg = !s_neg;
 	else if (k == KEY_ACT_EXIT)
 		go(V_SETUP);
 	else if (k == KEY_ACT_MENU) {
-		if (s_typed < (s_view == V_FREQ ? 6u : s_view == V_LAT ? 2u : 3u)) {
+		if (s_typed < (s_view < V_LAT ? all : s_view == V_LAT ? 2u : 3u)) {
 			s_bad = true;
 			return;
 		}
 		for (unsigned i = 0; i < all; i++)       /* decimals not typed are 0 */
 			v = v * 10u + (i < s_typed ? (uint32_t)(s_type[i] - '0') : 0u);
+		if (s_view == V_TIME) {
+			unsigned day = v / 1000000u, month = v / 10000u % 100u - 1u, h = v / 100u % 100u, m;
+			uint32_t t = 1798761600u;            /* 2027: the first such day from there on, as only 29 February needs the year */
+
+			s_bad = month > 11u || !day || day > month_days(month, true) || h > 23u || v % 100u > 59u;
+			if (s_bad)
+				return;
+			while (day_month(t, &m) != day || m != month)
+				t += 86400u;
+			clock_set(t + h * 3600u + v % 100u * 60u);
+			changed();
+			go(V_SETUP);
+			return;
+		}
 		if (s_view == V_FREQ) {
 			if (v < 130000u || v > 174000u) {
 				s_bad = true;
@@ -2729,8 +2817,10 @@ static void drop_msg(unsigned at, bool keep_out)
 		s_list->gone_at++;
 	}
 	s_set.msgs--;
-	for (unsigned i = at; i < s_set.msgs; i++)
+	for (unsigned i = at; i < s_set.msgs; i++) {
 		m[i] = m[i + 1u];
+		s_list->v.at[i] = s_list->v.at[i + 1u];
+	}
 	memset(&m[s_set.msgs], 0, sizeof m[0]);
 	if (s_msg && (s_msg > at || s_msg >= s_set.msgs))
 		s_msg--;
@@ -2964,6 +3054,7 @@ static void open_row(unsigned r)
 		s_sel_row = s_set.mode;
 		return;
 	case 21: go(V_FREQ); return;
+	case 30: go(V_TIME); return;
 	case 22: s_tx.retry = (uint8_t)((s_tx.retry + 1u) % 6u); break;
 	case 23: s_tx.delay = (uint16_t)(s_tx.delay >= 600u ? 200u : s_tx.delay + 100u); break;
 	case 24: s_tx.low = !s_tx.low; break;
@@ -2980,7 +3071,7 @@ static void setup_key(KEY_Code_t k, int d)
 	if (k == KEY_ACT_EXIT)
 		go(V_LIST);
 	else if (k == KEY_STAR) {
-		s_page = (uint8_t)((s_page + 1u) % 3u);
+		s_page = (uint8_t)((s_page + 1u) % 4u);
 		s_sel_row = 0;
 		s_full = true;
 	} else if (k == KEY_ACT_UP)
@@ -3446,6 +3537,7 @@ static AppsResult_t key(KEY_Code_t k)
 		}
 		break;
 	case V_FREQ:
+	case V_TIME:
 	case V_LAT:
 	case V_LON:
 		typing_key(k, d);

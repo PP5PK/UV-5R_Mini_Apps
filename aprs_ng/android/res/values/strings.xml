@@ -3,8 +3,8 @@
 	<string name="call">Your callsign, as in the radio</string>
 	<string name="start">Start</string>
 	<string name="stop">Stop</string>
-	<string name="how">How to use it\n\n1. Type your callsign and press Start.\n2. On the radio, in APRS NG, press 5. It says POSITION RECEIVED.\n\nTo have it asked by itself: key 0, page RADIO, row 8 PHONE GPS.\n\nThere is nothing to pair. The app goes on with the screen off, until you press Stop.</string>
-	<string name="privacy">While it runs, the phone announces your callsign and position by Bluetooth, and who is near can read them. Nothing goes to the internet.</string>
+	<string name="how">How to use it\n\n1. Type your callsign and press Start.\n2. On the radio, in APRS NG, press 5. It says POSITION AND TIME.\n\nTo have it asked by itself: key 0, page RADIO, row 8 PHONE GPS.\n\nThere is nothing to pair. The app goes on with the screen off, until you press Stop.</string>
+	<string name="privacy">While it runs, the phone announces your callsign, your position and the time by Bluetooth, and who is near can read them. Nothing goes to the internet.</string>
 	<string name="st_off">Stopped</string>
 	<string name="st_wait">Looking for the position…</string>
 	<string name="st_wait_more">Under the open sky it is quicker.</string>
@@ -20,5 +20,5 @@
 	<string name="bad_call">This is not a callsign. Example: PP5ABC</string>
 	<string name="age_s">%1$d s ago</string>
 	<string name="age_m">%1$d min ago</string>
-	<string name="channel">Position for the radio</string>
+	<string name="channel">Position and time for the radio</string>
 </resources>
