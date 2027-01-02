@@ -2,13 +2,13 @@
 
 APRS on the radio alone, for the Baofeng UV-5R Mini with [Open UV-5R Mini](https://github.com/MegaTheLEGEND/Open-UV5R-Mini) **1.0.29 or newer**.
 
-![Four screens: a new station with its distance and text, the list of beacons, a new message, and the list of messages](screens.png)
+![Four screens: the list of beacons, an open station, a new message, and a conversation](screens.png)
 
 It decodes the receiver's own audio, inside the radio, so there is no wire to solder. It works as an app, or as a mode of the main screen while you use
 the radio.
 
 - Stations heard, with distance, direction, speed, altitude, text, and the digipeater or IGate that they came through
-- Messages with ACKs, repeats and quick replies, and bulletins
+- Messages with ACKs, repeats and quick replies, also shown as a conversation, and bulletins
 - Your own beacon, by hand or by itself, with any APRS symbol and path
 - QSY: the frequency that a beacon or a message gives, on the other side of the radio with one key
 - Alerts for messages and, by your own rules, for beacons
@@ -16,7 +16,7 @@ the radio.
 - A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.18, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.19, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -62,12 +62,12 @@ A/B explains the screen that is on.
 | EXIT | [close the app](#closing) |
 
 The marked one is at the top in large letters, and under the line are those that follow it. The title has its place in the list, such as 2/5.
-An open station has that too, and under its callsign, at the right, when it was heard.
+An open station has that too, and under its callsign, at the right, when it was heard. From 1000 km on, the direction there is short, such as SW.
 
 | Where | Keys |
 | --- | --- |
 | An open station | UP / DOWN the next one, and 2, 4, 6 and 8 as in the list |
-| An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 6 and 8 as in the list |
+| An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 6 and 8 as in the list, `*` for the whole [conversation](#messages) |
 | Setup | UP / DOWN and MENU, or the number of the row; `*` for the next page |
 | While you type | `#` changes between letters and numbers, `*` deletes, MENU is OK, EXIT gives up. In letters, key 0 is the space and key 1 has the signs |
 
@@ -90,6 +90,16 @@ answers. Received and sent ones are in the same list, and both the color and the
 | RECEIVED, READ | READ | light blue | for you |
 | BULLETIN, NEW | NEW | blue | for everybody, and not read yet |
 | BULLETIN, READ | BLN | light blue | for everybody |
+
+**Conversations.** Key `*` on an open message shows it together with the others to and from the same station, as far as they fit; `*` again goes back to the
+message alone. Opening one from the list always shows it alone. In the conversation:
+
+- The callsign is in the title, with the place of the marked message among them. As in the lists, 1 is the newest.
+- Theirs are at the left and yours at the right, each under its time, or its day if it is not of today. Yours also have the word of the table above, and a
+  received one not read yet has NEW.
+- The marked message is the one at the bottom, and keys 6, 8 and `*` and MENU RESEND are for it. UP goes to the older ones and DOWN to the newer ones.
+- 2 writes at once and MENU opens the answers. After sending, the conversation is on the screen again. A new message from that station goes to the bottom.
+- EXIT goes back to the list. Bulletins have no conversation.
 
 **Sending.** Without an ACK a message goes again after 30 seconds, then every 60, as many times as MSG RETRY says. One without its ACK when the app closes
 goes on when you open it again. The app transmits on the frequency of the setup, not on that of the main screen, and only when there is no packet and no

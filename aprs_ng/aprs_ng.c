@@ -26,7 +26,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.18"
+#define APP_VERSION "1.19"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -183,6 +183,8 @@ static uint8_t  s_al_msg;                /* which message */
 static uint8_t  s_bye_from;              /* the list where EXIT was pressed */
 static uint32_t s_bye_ms;
 static uint8_t  s_page, s_msg, s_call, s_call_top;
+static bool     s_chat;                  /* key * on an open message: all of that station together */
+static uint8_t  s_talk_top;              /* the oldest message that the conversation shows now */
 static bool     s_note;
 static bool     s_mode;                  /* no screen of its own: a mode of the main screen */
 static uint8_t  s_sym;                   /* the symbol marked in the list, and the overlay for it, 0: none */
@@ -673,23 +675,31 @@ static char *put_date(char *o, uint32_t t)   /* 31DEC */
 	return o;
 }
 
-static char *put_hour(char *o, uint32_t t, bool tight)   /* 14:32, or 1432 */
+static char *put_hour(char *o, uint32_t t)   /* 14:32 */
 {
 	o = put_2(o, t / 3600u % 24u);
-	if (!tight)
-		o = put(o, ":");
+	*o++ = ':';
 	return put_2(o, t / 60u % 60u);
 }
 
-static void put_when(char *o, uint32_t t, bool tight)   /* the time if it is of today, or the day */
+static void put_when(char *o, uint32_t t)   /* the time if it is of today, or the day */
 {
 	uint32_t now = clock_at(gAppsUptimeMs);
 
 	if (now && t / 86400u == now / 86400u)
-		put_hour(o, t, tight);
+		put_hour(o, t);
 	else
 		put_date(o, t);
 }
+
+static bool of_talk(unsigned i)              /* a message to or from the station of the one that is open */
+{
+	const Msg *m = s_list->v.msgs;
+
+	return i < s_set.msgs && !(m[i].flags & M_BLN) && same(m[i].call, m[s_msg].call);
+}
+
+static bool talk(void) { return s_chat && of_talk(s_msg); }   /* they are shown as a conversation */
 
 static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t flags)
 {
@@ -715,6 +725,8 @@ static Msg *add_msg(const char *call, const char *text, const char *no, uint8_t 
 	m[0].ms = gAppsUptimeMs;
 	if (s_msg < last && (s_view == V_MSG || s_view == V_REPLY || s_view == V_HELP || s_msg))   /* the one marked stays marked */
 		s_msg++;
+	if (s_view == V_MSG && of_talk(0) && talk())
+		s_msg = 0;                       /* an open conversation goes on to its new message */
 	if (s_alert == A_MSG && s_al_msg < last)
 		s_al_msg++;
 	changed();
@@ -1175,6 +1187,7 @@ static char *put_degrees(char *o, int32_t v, bool lon)
 }
 
 /* ------------------------------------------------------------------------------------------------ screens */
+#define COLS 21u                             /* letters in a row of the screen */
 #define L(r) s_w->line[(r) + 1]              /* row 0 to 9 under the title; line[0] is the title's right end */
 
 static void ink(int r, uint16_t c) { s_w->color[r + 1] = c; }
@@ -1267,7 +1280,7 @@ static void say_tick(void)
 	}
 }
 
-__attribute__((noinline)) static void note(const char *t)              /* the first 20 characters */
+__attribute__((noinline)) static void note(const char *t)              /* the first COLS characters */
 {
 	unsigned n = 0;
 
@@ -1275,7 +1288,7 @@ __attribute__((noinline)) static void note(const char *t)              /* the fi
 		say(t, COLOR_INFO, SAY_NEWS);
 		return;
 	}
-	while (n < 20u && t[n])
+	while (n < COLS && t[n])
 		n++;
 	s_del_ms = 0;                            /* where it asks for the second press stands something else now */
 	memcpy(s_w->note, t, n);
@@ -1304,7 +1317,7 @@ static void note_beacon(const Packet *p, unsigned why)
 
 	if (!put_way(b, p, false))
 		put(b, "--");
-	put_right(put_col(o, p->call, 9), b, 7);
+	put_right(put_col(o, p->call, 9), b, 8);
 	note(t);
 	s_note_s = (uint8_t)bcn_secs();
 }
@@ -1331,6 +1344,8 @@ static const char *title(void)               /* 14 characters with what stands a
 	}
 	if (s_view == V_TEXT || s_view == V_REPLY)
 		return s_w->to;
+	if (s_view == V_MSG && talk())
+		return s_list->v.msgs[s_msg].call;
 	return s_view == V_HELP ? HELP_NAME[s_help] : s_view == V_SETUP ? HELP_NAME[H_SETUP + s_page] : VIEW_NAME[s_view];
 }
 
@@ -1360,10 +1375,10 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 		ink(r, COLOR_WARN);
 	} else {
 		o = put_freq(put(L(r), s_active ? "BUSY " : "RX   "), s_set.freq);
-		o = put(o, s_list->zero ? "   " : " ");   /* the time at the right end */
+		o = put(o, s_list->zero ? "    " : " ");   /* the time at the right end */
 		s_clock = s_list->zero ? 9 : 0;
 		if (s_clock)
-			put_hour(o, clock_at(gAppsUptimeMs), false);
+			put_hour(o, clock_at(gAppsUptimeMs));
 		else
 			put(o, MODE_NAME[s_set.mode]);
 		ink(r, s_active ? COLOR_RX : COLOR_DIM);
@@ -1433,13 +1448,13 @@ static void big(unsigned r, const char *t, uint16_t color)   /* up to 10 charact
 	s_big = (uint8_t)(r + 1u);
 }
 
-/* 20 a row, broken at a space if there is one in its second half; returns the row after it */
+/* COLS a row, broken at a space if there is one in its second half; returns the row after it */
 static unsigned wrap(unsigned r, unsigned end, const char *t)
 {
 	unsigned n;
 
 	for (; *t && r < end; r++) {
-		for (n = 0; n < 20u && t[n]; n++)
+		for (n = 0; n < COLS && t[n]; n++)
 			;
 		if (t[n] && t[n] != ' ') {
 			unsigned k = n;
@@ -1473,6 +1488,16 @@ static uint16_t msg_ink(const Msg *m)        /* how it stands; words say it too 
 }
 
 /* Both lists: the one that is marked is large, and under the line are those that follow it. */
+static void cut_way(char *o)                 /* beside a time: NE, where there is no room for NORTHEAST */
+{
+	if (length(o) <= 15u)
+		return;
+	while (*o != ' ')
+		o++;
+	o[2] = o[6];
+	o[3] = 0;
+}
+
 static void draw_list(void)
 {
 	unsigned sel = (unsigned)marked(), r;
@@ -1483,14 +1508,16 @@ static void draw_list(void)
 
 		put_n(put(put_n(L(-1), sel + 1u), "/"), s_list->n);
 		big(0, s->p.call, COLOR_RX);
-		if (!put_way(b, &s->p, true))
+		if (put_way(b, &s->p, true))
+			cut_way(b);
+		else
 			put(b, s->p.kind == PK_OBJECT ? "OBJECT" : "NO DISTANCE");
-		o = put_col(L(2), b, 15);
+		o = put_col(L(2), b, 16);
 		if (s_list->zero)
-			put_when(b, clock_at(s->ms), o > L(2) + 14 && o[-1] != ' ');
+			put_when(b, clock_at(s->ms));
 		else
 			put_age(b, s->ms);
-		put_right(o, b, (unsigned)(L(2) + 20 - o));
+		put_right(o, b, 5);
 		ink(2, C_GRAY);
 		(void)wrap(3, 4, s->p.text);
 		s_rule = 5;
@@ -1503,7 +1530,7 @@ static void draw_list(void)
 			put(b, "--");
 		o = put_right(o, b, 6);
 		put_age(b, s->ms);
-		put_right(o, b, 4);
+		put_right(o, b, 5);
 		ink((int)r, C_LIST);
 	}
 	if (!s_list->n) {
@@ -1533,17 +1560,16 @@ static void draw_msgs(void)
 	for (r = 0; r < 4u && s_msg + r < s_set.msgs; r++) {
 		const Msg *m = &s_list->v.msgs[s_msg + r];
 		uint32_t at = s_list->v.at[s_msg + r];
-		bool nine = r && length(m->call) > 8u;   /* little room */
 
 		if (at)
-			put_when(b, at, nine && length(msg_state(m)) > 4u);
+			put_when(b, at);
 		else if (m->flags & M_OLD)
 			put(b, "--");
 		else
 			put_age(b, m->ms);
 		if (r) {
-			o = put_col(put_col(L(r + 4u), m->call, nine ? 10 : 9), msg_state(m), 5);
-			put_right(o, b, (unsigned)(L(r + 4u) + 20 - o));
+			o = put_col(put_col(L(r + 4u), m->call, 10), msg_state(m), 5);
+			put_right(o, b, (unsigned)(L(r + 4u) + COLS - o));
 			ink((int)r + 4, msg_ink(m));
 			continue;
 		}
@@ -1552,7 +1578,7 @@ static void draw_msgs(void)
 			    m->tries ? "SENT, WAITING" : "TO BE SENT", 0);
 		if (!(m->flags & M_OUT))
 			o = put(put(o, m->flags & M_BLN ? "BULLETIN, " : "RECEIVED, "), m->flags & M_READ ? "READ" : "NEW");
-		while (o < L(2) + 15)
+		while (o < L(2) + 16)
 			*o++ = ' ';
 		put_right(o, b, 5);
 		ink(2, C_GRAY);                      /* as in the list of beacons */
@@ -1570,6 +1596,67 @@ static void draw_msgs(void)
 	draw_foot(foot);
 }
 
+/* A conversation: the other station at the left, this one at the right, the one that is marked at the bottom and as many of those before it as fit. */
+static void draw_talk(void)
+{
+	const Msg *m = s_list->v.msgs;
+	unsigned end = qsy_line(8) || deleting() ? 8 : 9, r = 0, n = 0, at = 0, rows;
+	char b[22], *o;
+
+	for (unsigned i = 0; i < s_set.msgs; i++)
+		if (of_talk(i)) {
+			n++;
+			at += i <= s_msg;
+		}
+	put_n(put(put_n(L(-1), at), "/"), n);
+	for (unsigned i = s_msg; i < s_set.msgs; i++) {   /* written only to count their rows */
+		if (!of_talk(i))
+			continue;
+		rows = 1u + wrap(0, 8, m[i].text);
+		if (r + rows > end)
+			break;
+		r += rows;
+		s_talk_top = (uint8_t)i;
+	}
+	for (unsigned i = 0; i < 8u; i++)
+		L(i)[0] = 0;
+	r = 0;
+	for (unsigned i = s_talk_top + 1u; i-- > s_msg;) {
+		uint32_t t = s_list->v.at[i];
+		unsigned wide = 0, first = r + 1u;
+
+		if (!of_talk(i))
+			continue;
+		if (t)
+			put_when(b, t);
+		else if (m[i].flags & M_OLD)
+			put(b, "--");
+		else
+			put_age(b, m[i].ms);
+		if (m[i].flags & M_OUT || !(m[i].flags & M_READ))
+			put(put(b + length(b), " "), msg_state(&m[i]));
+		put_right(L(r), b, m[i].flags & M_OUT ? COLS : 0);
+		ink((int)r, msg_ink(&m[i]));
+		r = wrap(first, end, m[i].text);
+		if (!(m[i].flags & M_OUT))
+			continue;
+		for (unsigned k = first; k < r; k++)
+			if (length(L(k)) > wide)
+				wide = length(L(k));
+		for (unsigned k = first; k < r; k++) {
+			put(b, L(k));
+			o = put_col(L(k), "", COLS - wide);
+			put(o, b);
+		}
+	}
+	if (going())
+		tell(9, s_w->note, COLOR_ACCENT);
+	else
+		foot(m[s_msg].flags & M_OUT && m[s_msg].flags & (M_LOST | M_REJ) ? "MENU RESEND | EXIT" : "2 WRITE | MENU REPLY");
+	if (deleting() && !going())
+		tell(8, "8 AGAIN: DELETE IT", COLOR_WARN);
+}
+
 static void draw_msg(void)
 {
 	const Msg *m = &s_list->v.msgs[s_msg];
@@ -1580,10 +1667,10 @@ static void draw_msg(void)
 	put_n(put(put_n(L(-1), s_msg + 1u), "/"), s_set.msgs);
 	if (at) {                                /* the day and the time: 11 characters */
 		put(m->flags & M_BLN ? put(b, "BLN") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED" : m->tries ? "SENT TO" : "SEND TO");
-		put_hour(put(put_date(put_col(L(0), b, 9), at), " "), at, false);
+		put_hour(put(put_date(put_col(L(0), b, 10), at), " "), at);
 	} else {
 		put(m->flags & M_BLN ? put(b, "BULLETIN ") : b, m->flags & M_BLN ? m->no : !(m->flags & M_OUT) ? "RECEIVED FROM" : m->tries ? "SENT TO" : "SEND TO");
-		o = put_col(L(0), b, 15);
+		o = put_col(L(0), b, 16);
 		b[0] = 0;
 		if (!(m->flags & M_OLD))
 			put_age(b, m->ms);
@@ -1621,7 +1708,7 @@ static unsigned flow(unsigned r, const char *t)  /* on the same row if there is 
 {
 	unsigned n = length(L(r));
 
-	if (n && n + 2u + length(t) > (s_clock == r + 1u ? 14u : 20u)) {
+	if (n && n + 2u + length(t) > (s_clock == r + 1u ? 15u : COLS)) {
 		r++;
 		n = 0;
 	}
@@ -1639,12 +1726,8 @@ static void draw_packet(const Packet *p, unsigned r, unsigned last)
 	big(r, p->call, COLOR_RX);
 	r += 2u;
 	if (put_way(b, p, true)) {
-		if (s_clock && length(b) > 14u) {    /* beside the time there is only room for NE, not for NORTHEAST */
-			for (o = b; *o != ' '; o++)
-				;
-			o[2] = o[6];
-			o[3] = 0;
-		}
+		if (s_clock)
+			cut_way(b);
 		r = flow(r, b);
 	}
 	if (p->kind == PK_OBJECT)
@@ -1711,10 +1794,10 @@ static void draw_station(void)
 	s_clock = 3;                             /* when it was heard, in the row under the callsign */
 	draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
 	if (s_list->zero)
-		put_when(b, clock_at(s->ms), false);
+		put_when(b, clock_at(s->ms));
 	else
 		put_age(b, s->ms);
-	put_right(put_col(L(2), L(2), 15), b, 5);
+	put_right(put_col(L(2), L(2), 16), b, 5);
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
 	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
 }
@@ -1738,7 +1821,7 @@ static void draw_alert(void)                 /* any key closes it, MENU opens or
 				char b[9];
 
 				put(put_n(b, n), " MORE");
-				put_right(L(0) + 12, b, 8);
+				put_right(L(0) + 12, b, 9);
 			}
 			foot("2 WRITE | MENU REPLY");
 		} else if (n) {
@@ -1763,7 +1846,7 @@ static void setup_row(int at, unsigned r, const char *label, const char *value)
 {
 	char *o = put(put(put_n(pick((unsigned)at, r == s_sel_row), r + 1u), " "), label);
 
-	put_right(o, value, (unsigned)(L(at) + 20 - o));
+	put_right(o, value, (unsigned)(L(at) + COLS - o));
 }
 
 static void draw_setup(void)
@@ -1844,7 +1927,7 @@ static void draw_setup(void)
 	} else if (s_page == 3u) {
 		put(b, "NOT SET");
 		if (s_list->zero)
-			put_hour(put(put_date(b, clock_at(gAppsUptimeMs)), " "), clock_at(gAppsUptimeMs), false);
+			put_hour(put(put_date(b, clock_at(gAppsUptimeMs)), " "), clock_at(gAppsUptimeMs));
 		setup_row(0, 0, "TIME", b);
 		page(P_CLOCK, 2);
 	} else {
@@ -1885,7 +1968,7 @@ static void draw_calls(void)
 		bool on = s_call_top + r == s_call;
 
 		o = put_col(pick(r, on), c->call, 12);
-		put_right(o, c->what == AL_ALWAYS ? "ALWAYS" : "NEVER", 7);
+		put_right(o, c->what == AL_ALWAYS ? "ALWAYS" : "NEVER", 8);
 	}
 	if (!s_set.calls)
 		put(L(2), "THE LIST IS EMPTY");
@@ -2195,7 +2278,7 @@ static void compose(void)
 	case V_LIST:    draw_list(); break;
 	case V_STATION: draw_station(); break;
 	case V_MSGS:    draw_msgs(); break;
-	case V_MSG:     draw_msg(); break;
+	case V_MSG:     (talk() ? draw_talk : draw_msg)(); break;
 	case V_HOURS:
 	case V_KM:
 	case V_EVERY:   draw_number(); break;
@@ -2226,25 +2309,39 @@ static void compose(void)
 	}
 }
 
-/* The bottom row: each key brighter than what it does, and a line where the text has a |, which the radio's font does not have. */
+/* The bottom row: each key brighter than what it does. Where the text has a |, which the radio's font does not have, what is before it goes to the left
+ * end, what is after it to the right end, and a line between them. */
 static void draw_keys(const char *t)
 {
-	char b[22];
+	char b[COLS + 1u], c[2] = "";
+	unsigned l = 0, n = length(t), gap;
 	bool key = true;
 
-	for (unsigned i = 0; i < 21u; i++)
-		b[i] = t[i] == '|' ? ' ' : t[i];
+	while (l < n && t[l] != '|')
+		l++;
+	if (l < n) {
+		const char *right = t + l + 1u;
+
+		right += *right == ' ';
+		l -= l && t[l - 1u] == ' ';
+		gap = COLS - l - length(right);
+		put(b, t);
+		put_right(b + l, right, COLS - l);
+	} else {
+		put(b, t);
+		gap = 0;
+	}
 	Print(9, b, COLOR_DIM);
-	for (unsigned i = 0, x = 2; t[i]; i++, x += 6u) {
-		if (t[i] == '|') {
-			ST7735S_FillRect((uint8_t)(x + 2u), 115, 1, 8, COLOR_TEXT);
+	if (gap)
+		ST7735S_FillRect((uint8_t)(1u + 6u * l + 3u * gap), 115, 1, 8, COLOR_TEXT);
+	for (unsigned i = 0; b[i]; i++) {
+		if (gap && i == l + gap)
 			key = true;
-		} else if (t[i] == ' ')
-			key = key && (!i || t[i - 1u] == '|');   /* the key ends here, if it has begun */
+		if (b[i] == ' ')
+			key = false;
 		else if (key) {
-			b[0] = t[i];
-			b[1] = 0;
-			UI_PrintString(b, (uint8_t)x, 115, COLOR_TEXT, COLOR_BG, 1);
+			c[0] = b[i];
+			UI_PrintString(c, (uint8_t)(2u + 6u * i), 115, COLOR_TEXT, COLOR_BG, 1);
 		}
 	}
 }
@@ -2311,7 +2408,7 @@ static void draw(bool full)
 			UI_PrintString(b, 2, (uint8_t)(5u + 11u * r), COLOR_RX, COLOR_BG, 1);
 		}
 		if (r == s_clock)
-			UI_PrintString(s_w->line[r] + 15, 92, (uint8_t)(5u + 11u * r), r == 9u ? C_GRAY : COLOR_DIM, COLOR_BG, 1);
+			UI_PrintString(s_w->line[r] + 16, 98, (uint8_t)(5u + 11u * r), C_GRAY, COLOR_BG, 1);
 		left--;
 	}
 	if (s_alert && (ms = (s_alert == A_MSG ? msg_secs() : bcn_secs()) * 1000u)) {   /* HOLD has no bar */
@@ -2604,6 +2701,11 @@ static void sending(void)
 		send_beacon();
 }
 
+static uint8_t after_sending(void)           /* the conversation, if the writing began in it */
+{
+	return s_write_from == V_MSG && talk() ? V_MSG : V_MSGS;
+}
+
 static void send_text(const char *to, const char *text)
 {
 	char no[6];
@@ -2622,6 +2724,7 @@ static void send_text(const char *to, const char *text)
 __attribute__((noinline)) static void go(uint8_t view)
 {
 	s_del_ms = 0;
+	s_chat &= view != V_MSGS && view != V_LIST;
 	s_view = view;
 	s_typed = 0;
 	s_bad = false;
@@ -2949,7 +3052,7 @@ static void text_key(KEY_Code_t k)
 	}
 	if (s_view == V_TEXT && n) {
 		send_text(s_w->to, t);
-		back = V_MSGS;                       /* how it goes is seen there */
+		back = after_sending();              /* how it goes is seen there */
 	} else if (s_view == V_OVER && (!n || t[0] != '-')) {
 		s_overlay = t[0];
 		go(back);
@@ -3105,6 +3208,7 @@ static void alert_key(KEY_Code_t k)
 	if (was == A_MSG) {
 		read_msg(s_al_msg);
 		if (k == KEY_ACT_MENU || k == KEY_2 || hop) {
+			s_chat &= of_talk(s_al_msg);
 			s_msg = s_al_msg;
 			s_view = V_MSG;                  /* EXIT from the replies: the message */
 			if (k == KEY_2)
@@ -3403,6 +3507,25 @@ static AppsResult_t key(KEY_Code_t k)
 			return list_key(k, d);
 		break;
 	case V_MSG:
+		if (k == KEY_STAR) {                 /* not for a bulletin */
+			s_chat = !s_chat && of_talk(s_msg);
+			s_full = true;
+			break;
+		}
+		if (talk()) {                        /* a key was pressed, so somebody has seen them */
+			for (unsigned j = s_msg; j <= s_talk_top; j++)
+				if (of_talk(j))
+					read_msg(j);
+			if (move) {                  /* the older ones are above */
+				for (i = s_msg; (i += k == KEY_ACT_UP ? 1 : -1) >= 0 && i < s_set.msgs;)
+					if (of_talk((unsigned)i)) {
+						read_msg((unsigned)i);
+						s_msg = (uint8_t)i;
+						break;
+					}
+				break;
+			}
+		}
 		if (move) {
 			s_msg = step(k, s_msg, s_set.msgs);
 			read_msg(s_msg);
@@ -3414,14 +3537,15 @@ static AppsResult_t key(KEY_Code_t k)
 		else if (k == KEY_ACT_MENU) {
 			Msg *m = &s_list->v.msgs[s_msg];
 
-			if (!(m->flags & M_OUT)) {
+			if (!(m->flags & M_OUT) || (talk() && !(m->flags & (M_LOST | M_REJ)))) {
 				write_to(m->call);
 			} else if (m->flags & (M_LOST | M_REJ)) {
 				m->flags &= (uint8_t)~(M_ENDED | M_OLD);
 				m->tries = 0;
 				m->ms = gAppsUptimeMs;
 				changed();
-				go(V_MSGS);
+				if (!talk())
+					go(V_MSGS);
 			}
 		}
 		break;
@@ -3436,7 +3560,7 @@ static AppsResult_t key(KEY_Code_t k)
 				type_text(V_TEXT, "");
 			else {
 				send_text(s_w->to, s_tx.reply[s_reply - 1u]);
-				go(V_MSGS);
+				go(after_sending());
 			}
 		}
 		break;
