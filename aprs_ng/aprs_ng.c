@@ -26,7 +26,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.20"
+#define APP_VERSION "1.21"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1152,11 +1152,10 @@ static char *put_km(char *o, uint32_t m)     /* or miles */
 {
 	if (s_more.miles)
 		m = (uint32_t)((uint64_t)m * 1000000u / 1609344u);   /* 1/1000 mile */
-	if (m < 9950u) {
-		m = (m + 50u) / 100u;
-		o = put_n(o, m / 10u);
-		*o++ = '.';
-		*o++ = (char)('0' + m % 10u);
+	if (m < 9995u) {                         /* 0.85KM: a position in APRS is good to 20 m or so */
+		m = (m + 5u) / 10u;
+		o = put(put_n(o, m / 100u), ".");
+		o = put_2(o, m % 100u);
 	} else
 		o = put_n(o, (m + 500u) / 1000u);
 	if (s_more.miles)

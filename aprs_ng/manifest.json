@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "1.20",
+  "version": "1.21",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: the stations heard, messages with ACKs, bulletins, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. The position is typed or comes from an Android phone. It transmits ACKs by itself, and beacons if you turn them on. Keep BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: key * on an open station shows the times of its last 15 beacons; * again goes back. The first line of an open message is brighter, as in the list. Since 1.19: key * on an open message shows it as a conversation, and rows have 21 letters",
+  "news": "New: distances under 10 km or miles have two decimals, such as 0.85KM. Since 1.20: key * on an open station shows the times of its last 15 beacons; * again goes back. The first line of an open message is brighter, as in the list. Since 1.19: key * on an open message shows it as a conversation, and rows have 21 letters",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
