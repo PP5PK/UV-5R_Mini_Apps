@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "1.17",
+  "version": "1.18",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: the stations heard, messages with ACKs, bulletins, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. The position is typed or comes from an Android phone. It transmits ACKs by itself, and beacons if you turn them on. Keep BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "New: QSY from a message too. When its text has a frequency, such as 146.520, key 6 tunes the other side to it, in the list, in the open message and on the alert; 6 again closes the app and goes there",
+  "news": "New: an open station has its place in the list in the title, such as 2/5, and the time it was heard is now under its callsign",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",

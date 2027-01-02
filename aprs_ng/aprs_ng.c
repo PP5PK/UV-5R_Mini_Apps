@@ -26,7 +26,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.17"
+#define APP_VERSION "1.18"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1336,7 +1336,7 @@ static const char *title(void)               /* 14 characters with what stands a
 
 #define ROWS 7u
 
-static bool s_clock;                         /* the time is at the right end of that line */
+static uint8_t s_clock;                      /* the line that has the time at its right end, in a color of its own; 0: none */
 
 static void say_state(int r)                 /* what is wrong, or that it listens */
 {
@@ -1361,7 +1361,7 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 	} else {
 		o = put_freq(put(L(r), s_active ? "BUSY " : "RX   "), s_set.freq);
 		o = put(o, s_list->zero ? "   " : " ");   /* the time at the right end */
-		s_clock = s_list->zero != 0;
+		s_clock = s_list->zero ? 9 : 0;
 		if (s_clock)
 			put_hour(o, clock_at(gAppsUptimeMs), false);
 		else
@@ -1621,7 +1621,7 @@ static unsigned flow(unsigned r, const char *t)  /* on the same row if there is 
 {
 	unsigned n = length(L(r));
 
-	if (n && n + 2u + length(t) > 20u) {
+	if (n && n + 2u + length(t) > (s_clock == r + 1u ? 14u : 20u)) {
 		r++;
 		n = 0;
 	}
@@ -1638,8 +1638,15 @@ static void draw_packet(const Packet *p, unsigned r, unsigned last)
 
 	big(r, p->call, COLOR_RX);
 	r += 2u;
-	if (put_way(b, p, true))
+	if (put_way(b, p, true)) {
+		if (s_clock && length(b) > 14u) {    /* beside the time there is only room for NE, not for NORTHEAST */
+			for (o = b; *o != ' '; o++)
+				;
+			o[2] = o[6];
+			o[3] = 0;
+		}
 		r = flow(r, b);
+	}
 	if (p->kind == PK_OBJECT)
 		put(b, "OBJECT");
 	else if (!p->has_pos)
@@ -1696,14 +1703,18 @@ static void draw_station(void)
 {
 	const Station *s = &s_list->s[marked()];
 	unsigned what;
+	char b[8];
 
 	if (!s_list->n)
 		return;
-	if (s_list->zero)
-		put_when(L(-1), clock_at(s->ms), false);
-	else
-		put_age(L(-1), s->ms);
+	put_n(put(put_n(L(-1), marked() + 1u), "/"), s_list->n);
+	s_clock = 3;                             /* when it was heard, in the row under the callsign */
 	draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
+	if (s_list->zero)
+		put_when(b, clock_at(s->ms), false);
+	else
+		put_age(b, s->ms);
+	put_right(put_col(L(2), L(2), 15), b, 5);
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
 	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
 }
@@ -2175,7 +2186,7 @@ static void compose(void)
 		s_w->color[r] = COLOR_TEXT;
 	}
 	s_big = s_rule = 0;
-	s_clock = false;
+	s_clock = 0;
 	if (s_alert) {
 		draw_alert();
 		return;
@@ -2299,8 +2310,8 @@ static void draw(bool full)
 			b[10] = 0;
 			UI_PrintString(b, 2, (uint8_t)(5u + 11u * r), COLOR_RX, COLOR_BG, 1);
 		}
-		if (r == 9u && s_clock)
-			UI_PrintString(s_w->line[9] + 15, 92, 104, C_GRAY, COLOR_BG, 1);
+		if (r == s_clock)
+			UI_PrintString(s_w->line[r] + 15, 92, (uint8_t)(5u + 11u * r), r == 9u ? C_GRAY : COLOR_DIM, COLOR_BG, 1);
 		left--;
 	}
 	if (s_alert && (ms = (s_alert == A_MSG ? msg_secs() : bcn_secs()) * 1000u)) {   /* HOLD has no bar */
