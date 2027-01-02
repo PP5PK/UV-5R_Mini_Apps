@@ -25,7 +25,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.14"
+#define APP_VERSION "1.15"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1039,8 +1039,6 @@ static void load(void)
 	v->set.bcn_time = (uint8_t)((v->set.bcn_time & ~TIME_10) % BCN_N | TIME_10);
 	v->set.msg_time = (uint8_t)((v->set.msg_time & ~TIME_10) % MSG_N | TIME_10);
 	v->set.call[PK_CALL - 1u] = 0;
-	if (!v->tx.table)
-		v->tx.table = '/';
 	v->tx.path %= PATHS;
 	v->more.phone %= PHONES;
 	v->more.miles &= 1u;
@@ -1054,8 +1052,6 @@ static void load(void)
 	v->more.every = v->more.every > EVERY_MAX ? 0 : v->more.every;
 	v->tx.retry = v->tx.retry > 5u ? 3u : v->tx.retry;
 	v->tx.delay = v->tx.delay < 100u || v->tx.delay > 1000u ? 300u : v->tx.delay;
-	for (unsigned i = 0; i < CALLS; i++)     /* until 0.10 a * could take the place of the 0 */
-		v->calls[i].call[PK_CALL - 1u] = 0;
 	for (unsigned i = 0; i < v->set.msgs; i++) {
 		v->msgs[i].flags |= M_OLD;
 		if ((v->msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT)
@@ -1299,10 +1295,10 @@ enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO,
 static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "CLOCK", "PHONE GPS", "LEVEL",
 	"MAIN SCR." };
 
-static const char VIEW_NAME[V_BYE + 1u][13] = {
+static const char VIEW_NAME[V_BYE + 1u][12] = {
 	[V_LIST] = "BEACONS", [V_STATION] = "STATION", [V_MSGS] = "MESSAGES", [V_MSG] = "MESSAGE", [V_MODE] = "RX MODE",
 	[V_FREQ] = "FREQUENCY", [V_TIME] = "TIME", [V_LAT] = "LATITUDE", [V_LON] = "LONGITUDE", [V_HOURS] = "NEW AFTER", [V_KM] = "MOVED BY",
-	[V_EVERY] = "BEACON EVERY", [V_PATH] = "PATH", [V_PTEXT] = "PATH", [V_CALL] = "MY CALLSIGN", [V_GRID] = "LOCATOR",
+	[V_EVERY] = "INTERVAL", [V_PATH] = "PATH", [V_PTEXT] = "PATH", [V_CALL] = "MY CALLSIGN", [V_GRID] = "LOCATOR",
 	[V_ADD] = "ADD CALL", [V_OVER] = "OVERLAY", [V_SYMBOL] = "SYMBOL", [V_BT] = "BLUETOOTH", [V_TO] = "MESSAGE TO",
 	[V_BTEXT] = "BEACON TEXT", [V_RTEXT] = "REPLY", [V_REPLIES] = "REPLIES", [V_CALLS] = "CALL LIST", [V_LEVEL] = "LEVEL",
 	[V_BYE] = "APRS NG" };
@@ -1320,6 +1316,8 @@ static const char *title(void)               /* 14 characters with what stands a
 }
 
 #define ROWS 7u
+
+static bool s_clock;                         /* the time is at the right end of that line */
 
 static void say_state(int r)                 /* what is wrong, or that it listens */
 {
@@ -1343,8 +1341,9 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 		ink(r, COLOR_WARN);
 	} else {
 		o = put_freq(put(L(r), s_active ? "BUSY " : "RX   "), s_set.freq);
-		o = put(o, " ");
-		if (s_list->zero)
+		o = put(o, s_list->zero ? "   " : " ");   /* the time at the right end */
+		s_clock = s_list->zero != 0;
+		if (s_clock)
 			put_hour(o, clock_at(gAppsUptimeMs), false);
 		else
 			put(o, MODE_NAME[s_set.mode]);
@@ -1525,9 +1524,8 @@ static void draw_msgs(void)
 		while (o < L(2) + 15)
 			*o++ = ' ';
 		put_right(o, b, 5);
+		ink(2, C_GRAY);                      /* as in the list of beacons */
 		(void)wrap(3, 5, m->text);
-		ink(3, COLOR_DIM);
-		ink(4, COLOR_DIM);
 		s_rule = 6;
 	}
 	if (!s_set.call[0]) {
@@ -1805,7 +1803,7 @@ static void draw_setup(void)
 		if (s_list->zero)
 			put_hour(put(put_date(b, clock_at(gAppsUptimeMs)), " "), clock_at(gAppsUptimeMs), false);
 		setup_row(0, 0, "TIME", b);
-		(void)wrap(2, 8, "KEY 5 IN THE LISTS GETS IT FROM THE PHONE. IT IS LOST WHEN THE RADIO IS OFF.");
+		(void)wrap(2, 8, "KEY 5 IN THE LISTS: FROM THE PHONE. LOST WITH THE RADIO OFF.");
 	} else {
 		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
 		put_freq(b, s_set.freq);
@@ -1988,7 +1986,7 @@ static void draw_typing(void)
 		put(o, s_view == V_LAT ? (s_neg ? " SOUTH" : " NORTH") : (s_neg ? " WEST" : " EAST"));
 	ink(2, COLOR_ACCENT);
 	if (s_bad) {
-		tell(4, s_view == V_TIME ? "NO SUCH DAY OR TIME" : s_view == V_FREQ ? "ONLY 130 TO 174" : s_view == V_LAT ? "0 TO 90 DEGREES" : "0 TO 180 DEGREES", COLOR_WARN);
+		tell(4, s_view == V_TIME ? "NO SUCH TIME" : s_view == V_FREQ ? "ONLY 130 TO 174" : s_view == V_LAT ? "0 TO 90 DEGREES" : "0 TO 180 DEGREES", COLOR_WARN);
 	} else
 		put(L(4), s_view == V_TIME ? "DAY/MONTH HOUR:MIN." : s_view == V_FREQ ? "TYPE 6 DIGITS" : "DECIMAL DEGREES");
 	if (s_view >= V_LAT)
@@ -2200,6 +2198,7 @@ static void compose(void)
 		s_w->color[r] = COLOR_TEXT;
 	}
 	s_big = s_rule = 0;
+	s_clock = false;
 	if (s_alert) {
 		draw_alert();
 		return;
@@ -2323,6 +2322,8 @@ static void draw(bool full)
 			b[10] = 0;
 			UI_PrintString(b, 2, (uint8_t)(5u + 11u * r), COLOR_RX, COLOR_BG, 1);
 		}
+		if (r == 9u && s_clock)
+			UI_PrintString(s_w->line[9] + 15, 92, 104, C_GRAY, COLOR_BG, 1);
 		left--;
 	}
 	if (s_alert && (ms = (s_alert == A_MSG ? msg_secs() : bcn_secs()) * 1000u)) {   /* HOLD has no bar */
@@ -3763,7 +3764,7 @@ static AppsResult_t tick(bool full)
 	if (!s_w) {
 		if (full) {
 			Clear("APRS NG", "");
-			Print(3, "NOT ENOUGH MEMORY", COLOR_WARN);
+			Print(3, "NO MEMORY", COLOR_WARN);
 			Print(9, "EXIT BACK", COLOR_DIM);
 		}
 		return APPS_STAY;

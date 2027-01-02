@@ -16,7 +16,7 @@ the radio.
 - A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.14, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.15, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
