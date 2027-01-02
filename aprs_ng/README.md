@@ -213,7 +213,7 @@ The radio has no clock of its own. Once set, the app goes on counting until the 
 
 The app **APRS NG GPS**, for Android 8 or newer, gives the radio your position and, since its version 1.1, the time. There is nothing to pair. There is none for the iPhone.
 
-1. On the phone, install [aprs-ng-gps.apk](https://github.com/PP5PK/UV-5R_Mini_Apps/releases/download/aprs-ng-gps-1.0/aprs-ng-gps.apk). Android warns about
+1. On the phone, install [aprs-ng-gps.apk](https://github.com/PP5PK/UV-5R_Mini_Apps/releases/download/aprs-ng-gps-1.1/aprs-ng-gps.apk). Android warns about
    an unknown source, as it is not from the Play Store.
 2. Type your callsign, press Start and allow what it asks for. It goes on with the screen off, until you press Stop.
 3. On the radio, press 5 in a list. It says `POSITION AND TIME`, or `POSITION RECEIVED` from version 1.0.
