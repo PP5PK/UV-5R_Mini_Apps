@@ -16,7 +16,7 @@ the radio.
 - A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.15, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.16, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -285,7 +285,8 @@ Key 7 in a list shows how well each mode does. There, 1 to 4 choose the mode and
 | `ng_packet.c` | the frames to stations, positions, texts and messages |
 | `ng_alert.c` | which beacons give an alert |
 | `ng_send.c` | positions and messages to frames and tones |
-| `ng_symbol.c` | the names of the symbols |
+| `ng_symbol.c` | finds the symbols and their names |
+| `ng_text.c` | the help, other fixed texts and the symbols, packed. Made by [`text/pack.py`](text/pack.py) from `text/pages.txt` and `text/symbols.txt`: change those, and run it |
 | `ng_phone.c` | the position that a phone announces; [ng_phone.h](ng_phone.h) has the format, for other programs |
 | [`android/`](android) | the app for the phone; `build.sh` makes it, without Android Studio |
 | [`tests/`](tests) | run on a PC: packets, alerts, the whole receiver, what is sent, the phone's position, the screens and keys, and the version numbers. The first lines of each say how |

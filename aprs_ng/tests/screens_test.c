@@ -1,6 +1,6 @@
 /* The app's screens, keys, alerts and saved data on a PC, with the radio imitated. FW: a checkout of the firmware's source.
  * gcc -no-pie -g -fsanitize=address,undefined -I.. -I$FW/src -I$FW/src/driver -o /tmp/st screens_test.c ../ng_alert.c \
- *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c ../ng_phone.c ../ng_send.c ../ng_symbol.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
+ *     ../ng_packet.c ../ng_hdlc.c ../afsk_rx.c ../ng_phone.c ../ng_send.c ../ng_symbol.c ../ng_text.c $FW/src/ui/textentry.c && /tmp/st        (/tmp/st -v shows every screen) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -296,8 +296,8 @@ int main(int argc, char **argv)
 	hear("PY5LT-9", "", "!2523.10S/04947.50W>090/038/A=003000A LONG TEXT OF FIFTY SIX LETTERS THAT NEEDS ALL ROWS HERE"); run(100); show("crowded card"); see("direct", 10, "HEARD DIRECTLY"); keys("E"); keys("M"); show("station"); see("station", 1, "PY5LT-9"); keys("E");
 	hear("PP5DIG-1", "", "}PY5FAR-9>APRS,TCPIP,PP5DIG-1*:!2523.10S/04947.50W-PELA INTERNET"); run(100); show("by an IGate"); see("IGate", 10, "IGATE PP5DIG-1"); keys("E"); hear("PP5MFA", "", ":PP5PK-7  :BOM DIA DANIEL, TUDO CERTO COM O RADIO NOVO?{91"); s_set.msg_time = 1; run(100); is("its bar", bar_w > 95, 1); show("message card"); s_set.msg_time = 5; keys(" E"); keys("*"); show("list of messages"); s_msg = 0; keys("M"); show("message opened"); keys("E*"); s_set.rule = AL_OFF; show("list of stations"); s_list->n = 0; seal(); while (s_set.msgs) drop_msg(0, false); s_view = V_LIST; run(9000); }
 	/* help */
-	{ int l = 1, pages = 1; for (const char *c = HELP; *c; c++) { l = *c == '\f' ? 1 : l + (*c == '\n'); pages += *c == '\f'; if (l > 9) is("rows of a help page", l, 9); } is("help pages", pages, HELPS); }
-	{ s_view = V_LIST; keys("H"); see("help", 0, "BEACONS"); for (int q = 0; q < HELPS; q++) { show("help page"); see("foot", 10, "UP/DOWN PAGE | EXIT"); is("no page is empty", scr[4][0] != 0, 1); keys("D"); } see("round", 0, "BEACONS"); keys("H"); see("back", 0, "BEACONS"); see("back", 9, "RX"); keys("0*H"); see("its own", 0, "ALERTS"); keys("E"); see("the same page", 0, "ALERTS"); see("the same page", 1, ">1 BEACONS"); keys("E0"); keys("1****#12H"); see("typing", 0, "TYPING"); keys("345M"); keys("E"); see("what was typed", 3, "PP512_"); keys("EE"); s_view = V_LIST; }
+	{ NgText t = { NG_PAGES, 0, { 0 } }; int pages = 0; for (char c; (c = nt_next(&t)) != 0; ) pages += c == '\f'; is("pages", pages, P_WRONG_TO + 1); char n1[SY_ROOM], n2[SY_ROOM]; for (int q = 0; q < (int)SY_COUNT; q++) { sy_get((unsigned)q, n1); is("found again", sy_find(n1[0], n1[1]), q); if (q) is("in their order", strcmp(n2 + SY_AT, n1 + SY_AT) <= 0, 1); memcpy(n2, n1, sizeof n2); } }
+	{ s_view = V_LIST; keys("H"); see("help", 0, "BEACONS"); for (unsigned q = 0; q < HELPS; q++) { show("help page"); see("foot", 10, "UP/DOWN PAGE | EXIT"); is("no page is empty", scr[4][0] != 0, 1); keys("D"); } see("round", 0, "BEACONS"); keys("H"); see("back", 0, "BEACONS"); see("back", 9, "RX"); keys("0*H"); see("its own", 0, "ALERTS"); keys("E"); see("the same page", 0, "ALERTS"); see("the same page", 1, ">1 BEACONS"); keys("E0"); keys("1****#12H"); see("typing", 0, "TYPING"); keys("345M"); keys("E"); see("what was typed", 3, "PP512_"); keys("EE"); s_view = V_LIST; }
 
 	/* as a mode of the main screen */
 	keys("EE"); if (open_app) { APP_USER.leave(); open_app = false; } s_mode = false; flash_no = 0; s_set.rule = AL_ALL; seal();

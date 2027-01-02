@@ -21,4 +21,6 @@ if old.returncode == 0 and now <= numbers(json.loads(old.stdout)['version']):
 for f in manifest['sources']:
     if not os.path.exists(f'{app}/{f}'):
         sys.exit(f'WRONG: {f} is not there')
+if subprocess.run([sys.executable, f'{app}/text/pack.py', '--check']).returncode:
+    sys.exit(1)
 print('version', manifest['version'], 'ok;', 'nothing published yet' if old.returncode else 'above the published one')

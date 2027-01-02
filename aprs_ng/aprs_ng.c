@@ -20,12 +20,13 @@
 #include "ng_packet.h"
 #include "ng_send.h"
 #include "ng_symbol.h"
+#include "ng_text.h"
 #include "ng_phone.h"
 #include "app/menu.h"
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.15"
+#define APP_VERSION "1.16"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1184,6 +1185,24 @@ static void tell(unsigned r, const char *t, uint16_t c)
 	ink((int)r, c);
 }
 
+static void foot(const char *keys) { tell(9, keys, COLOR_DIM); }
+
+static char *pick(unsigned r, bool on)       /* a row to choose: the one marked has a > and is green */
+{
+	ink((int)r, on ? COLOR_RX : COLOR_TEXT);
+	return put(L(r), on ? ">" : " ");
+}
+
+static void page(unsigned n, unsigned r)     /* one of text/pages.txt, from row r on */
+{
+	NgText t = { NG_PAGES, 0, { 0 } };
+
+	while (n)
+		n -= nt_next(&t) == '\f';
+	while (nt_line(&t, L(r++)) == '\n')
+		;
+}
+
 /* ---- the last line of the main screen: the system has one place for it, and the last to speak takes it */
 static void say_drop(unsigned at)
 {
@@ -1290,8 +1309,8 @@ static void note_beacon(const Packet *p, unsigned why)
 	s_note_s = (uint8_t)bcn_secs();
 }
 
-/* Pages of nine rows; title() has their names. A/B opens the one of the screen that is on. */
-enum { H_BEACONS, H_STATION, H_MSGS, H_MSG, H_WRITE, H_SETUP, H_ALERTS, H_RADIO, H_CLOCK, H_PHONE, H_LEVEL, H_MAIN, HELPS };
+/* Pages H_ of text/pages.txt, of nine rows; title() has their names. A/B opens the one of the screen that is on. */
+#define HELPS (H_MAIN + 1u)
 static const char HELP_NAME[HELPS][10] = { "BEACONS", "A STATION", "MESSAGES", "A MESSAGE", "TYPING", "STATION", "ALERTS", "RADIO", "CLOCK", "PHONE GPS", "LEVEL",
 	"MAIN SCR." };
 
@@ -1476,9 +1495,9 @@ static void draw_list(void)
 		ink((int)r, C_LIST);
 	}
 	if (!s_list->n) {
-		put(L(2), "NO STATION YET");
-		tell(4, "WAITING FOR PACKETS", COLOR_DIM);
-		tell(6, "A/B: HELP", COLOR_DIM);
+		page(P_NO_STATION, 2);
+		ink(4, COLOR_DIM);
+		ink(6, COLOR_DIM);
 	}
 	draw_foot("0 SETUP | * MESSAGES");
 }
@@ -1531,10 +1550,7 @@ static void draw_msgs(void)
 	if (!s_set.call[0]) {
 		tell(s_set.msgs ? 7 : 2, "SET YOUR CALL: KEY 0", COLOR_WARN);
 	} else if (!s_set.msgs) {
-		put(L(2), "NO MESSAGE YET");
-		put(L(4), "3 WRITE A MESSAGE");
-		put(L(5), "2 IN THE BEACONS:");
-		put(L(6), "  TO THAT STATION");
+		page(P_NO_MESSAGE, 2);
 	}
 	if (n)
 		put_n(put(b, "NEW: "), n);
@@ -1611,8 +1627,8 @@ static void draw_packet(const Packet *p, unsigned r, unsigned last)
 	else if (!p->has_pos)
 		put(b, "NO POSITION");
 	else if ((sym = sy_find(p->table, p->code)) >= 0) {
-		(void)sy_get((unsigned)sym, b);
-		o = b + length(b);
+		sy_get((unsigned)sym, b);
+		o = put(b, b + SY_AT);
 		if (p->table != '/' && p->table != '\\') {
 			*o++ = ' ';
 			*o++ = p->table;
@@ -1694,7 +1710,7 @@ static void draw_alert(void)                 /* any key closes it, MENU opens or
 				put(put_n(b, n), " MORE");
 				put_right(L(0) + 12, b, 8);
 			}
-			tell(9, "2 WRITE | MENU REPLY", COLOR_DIM);
+			foot("2 WRITE | MENU REPLY");
 		} else if (n) {
 			put(put_n(L(9), n), " MORE AFTER THIS");
 			ink(9, COLOR_DIM);
@@ -1715,19 +1731,14 @@ static const char RULE_NAME[AL_RULES][6] = { "ALL", "NEW", "MOVED", "OFF" };
 /* >1 LABEL      VALUE */
 static void setup_row(int at, unsigned r, const char *label, const char *value)
 {
-	char *o = put(L(at), r == s_sel_row ? ">" : " ");
-	unsigned n = 0;
+	char *o = put(put(put_n(pick((unsigned)at, r == s_sel_row), r + 1u), " "), label);
 
-	while (label[n])
-		n++;
-	o = put(put(put_n(o, r + 1u), " "), label);
-	put_right(o, value, 17u - n);
-	ink(at, r == s_sel_row ? COLOR_RX : COLOR_TEXT);
+	put_right(o, value, (unsigned)(L(at) + 20 - o));
 }
 
 static void draw_setup(void)
 {
-	char b[14], far[SY_NAME], *o;
+	char b[14], far[SY_ROOM], *o;
 	unsigned n;
 
 	put(put_n(L(-1), s_page + 1u), "/4");
@@ -1749,8 +1760,10 @@ static void draw_setup(void)
 			int sym = sy_find((char)s_tx.table, (char)s_tx.symbol);
 
 			put(far, "?");
-			if (sym >= 0)
-				(void)sy_get((unsigned)sym, far);
+			if (sym >= 0) {
+				sy_get((unsigned)sym, far);
+				put(far, far + SY_AT);
+			}
 			memcpy(b, far, 11);
 			b[11] = 0;
 			if (s_tx.table != '/' && s_tx.table != '\\') {   /* the overlay before the name */
@@ -1803,7 +1816,7 @@ static void draw_setup(void)
 		if (s_list->zero)
 			put_hour(put(put_date(b, clock_at(gAppsUptimeMs)), " "), clock_at(gAppsUptimeMs), false);
 		setup_row(0, 0, "TIME", b);
-		(void)wrap(2, 8, "KEY 5 IN THE LISTS: FROM THE PHONE. LOST WITH THE RADIO OFF.");
+		page(P_CLOCK, 2);
 	} else {
 		setup_row(0, 0, "RX MODE", MODE_NAME[s_set.mode]);
 		put_freq(b, s_set.freq);
@@ -1826,7 +1839,7 @@ static void draw_setup(void)
 			put(put(L(8), "APRS NG "), APP_VERSION);
 		ink(8, s_sel_row == 7u || s_sel_row == 5u ? COLOR_INFO : COLOR_DIM);
 	}
-	tell(9, "MENU CHANGE | * PAGE", COLOR_DIM);
+	foot("MENU CHANGE | * PAGE");
 }
 
 static void draw_calls(void)
@@ -1841,9 +1854,8 @@ static void draw_calls(void)
 		const CallItem *c = &s_list->v.calls[s_call_top + r];
 		bool on = s_call_top + r == s_call;
 
-		o = put_col(put(L(r), on ? ">" : " "), c->call, 12);
+		o = put_col(pick(r, on), c->call, 12);
 		put_right(o, c->what == AL_ALWAYS ? "ALWAYS" : "NEVER", 7);
-		ink((int)r, on ? COLOR_RX : COLOR_TEXT);
 	}
 	if (!s_set.calls)
 		put(L(2), "THE LIST IS EMPTY");
@@ -1855,8 +1867,6 @@ static void draw_calls(void)
 
 static void draw_text(void)
 {
-	static const char HINT[][20] = { "WITH SSID: PP5ABC-7", "6 OR 8, AS GG53CV", "PP5ABC-7, OR PP5", "ONE, OR EMPTY: NONE", "CALLSIGN AND SSID" };
-	static const char WRONG[][18] = { "NOT A CALLSIGN", "NOT A LOCATOR", "2 LETTERS OR MORE", "ONLY 0-9 OR A-Z", "2 LETTERS OR MORE" };
 	const TextEntry_t *t = &s_w->te;
 	unsigned i = 0;
 
@@ -1864,7 +1874,7 @@ static void draw_text(void)
 	if (s_view <= V_TO) {
 		TEXT_Line(t, L(2), 20);
 		ink(2, COLOR_ACCENT);
-		put(L(4), s_bad ? WRONG[s_view - V_CALL] : HINT[s_view - V_CALL]);
+		page((s_bad ? P_WRONG : P_HINT) + s_view - V_CALL, 4);
 		if (s_bad)
 			ink(4, COLOR_WARN);
 	} else {
@@ -1887,9 +1897,8 @@ static void draw_text(void)
 		put_n(put(put_n(L(5), t->len), " OF "), t->max);
 		ink(5, COLOR_DIM);
 	}
-	put(L(6), "# LETTERS/NUMBERS");
-	put(L(7), "* DELETES");
-	tell(9, s_view == V_TEXT ? "MENU SEND|EXIT BACK" : "MENU OK | EXIT BACK", COLOR_DIM);
+	page(P_TYPE, 6);
+	foot(s_view == V_TEXT ? "MENU SEND|EXIT BACK" : "MENU OK | EXIT BACK");
 }
 
 static void draw_replies(void)
@@ -1897,10 +1906,7 @@ static void draw_replies(void)
 	bool edit = s_view == V_REPLIES;
 
 	for (unsigned r = 0; r < REPLIES + !edit; r++) {     /* before them, if it is to answer: a text of one's own */
-		char *o = put(L(r), r == s_reply ? ">" : " ");
-
-		put(put(put_n(o, r + 1u), " "), edit ? s_tx.reply[r] : r ? s_tx.reply[r - 1u] : "WRITE A MESSAGE");
-		ink((int)r, r == s_reply ? COLOR_RX : COLOR_TEXT);
+		put(put(put_n(pick(r, r == s_reply), r + 1u), " "), edit ? s_tx.reply[r] : r ? s_tx.reply[r - 1u] : "WRITE A MESSAGE");
 	}
 	tell(9, edit ? "MENU CHANGE | EXIT" : "MENU PICK|EXIT BACK", COLOR_DIM);
 }
@@ -1927,7 +1933,7 @@ static void draw_number(void)
 	if (s_view == V_KM)
 		put(L(5), "5 IS 0.5, 12 IS 1.2");
 	put(L(7), "* DELETES");
-	tell(9, "MENU OK | EXIT BACK", COLOR_DIM);
+	foot("MENU OK | EXIT BACK");
 }
 
 static void draw_path(void)
@@ -1936,37 +1942,29 @@ static void draw_path(void)
 
 	put_n(put(L(-1), "NOW "), s_tx.path + 1u);
 	for (unsigned i = 0; i < PATHS; i++) {
-		put(put(put_n(put(L(i), i == s_path ? ">" : " "), i + 1u), " "), T[i]);
-		ink((int)i, i == s_path ? COLOR_RX : COLOR_TEXT);
+		put(put(put_n(pick(i, i == s_path), i + 1u), " "), T[i]);
 	}
 	for (unsigned i = 0, n = length(s_more.path); i < n; i += 20u) {
 		memcpy(L(5u + i / 20u), s_more.path + i, n - i < 20u ? n - i : 20u);
 		L(5u + i / 20u)[n - i < 20u ? n - i : 20u] = 0;
 		ink((int)(5u + i / 20u), COLOR_INFO);
 	}
-	tell(9, "MENU USE | EXIT BACK", COLOR_DIM);
+	foot("MENU USE | EXIT BACK");
 }
 
 static void draw_mode(void)
 {
-	static const char SAYS[MODES][2][20] = {
-		{ "THE RADIO'S FILTERS", "NO MENDING" }, { "THE RADIO'S FILTERS", "MENDS PACKETS" },
-		{ "FILTERS OFF", "NO MENDING" }, { "FILTERS OFF", "MENDS PACKETS" } };
-
 	for (unsigned i = 0; i < MODES; i++) {
-		char *o = put(L(i), i == s_sel_row ? ">" : " ");
+		char *o = put(put_n(pick(i, i == s_sel_row), i + 1u), " ");
 
-		o = put(put_n(o, i + 1u), " ");
 		o = put(o, MODE_NAME[i]);
 		if (i == s_set.mode)
 			put(o, " (NOW)");
-		ink((int)i, i == s_sel_row ? COLOR_RX : COLOR_TEXT);
 	}
-	put(L(5), SAYS[s_sel_row][0]);
-	put(L(6), SAYS[s_sel_row][1]);
+	page(P_MODE + s_sel_row, 5);
 	ink(5, COLOR_INFO);
 	ink(6, COLOR_INFO);
-	tell(9, "MENU USE | EXIT BACK", COLOR_DIM);
+	foot("MENU USE | EXIT BACK");
 }
 
 static void draw_typing(void)
@@ -1992,7 +1990,7 @@ static void draw_typing(void)
 	if (s_view >= V_LAT)
 		put(L(6), s_view == V_LAT ? "UP/DOWN NORTH/SOUTH" : "UP/DOWN EAST/WEST");
 	put(L(7), "* DELETES");
-	tell(9, "MENU OK | EXIT BACK", COLOR_DIM);
+	foot("MENU OK | EXIT BACK");
 }
 
 static void draw_level(void)
@@ -2018,8 +2016,7 @@ static void draw_level(void)
 	for (unsigned i = 0; i < MODES; i++) {
 		unsigned pc = s_heard[i] ? s_ok[i] * 100u / s_heard[i] : 0;
 
-		o = put(L(3 + i), i == s_set.mode ? ">" : " ");
-		o = put_col(o, MODE_NAME[i], 5);
+		o = put_col(pick(3 + i, i == s_set.mode), MODE_NAME[i], 5);
 		put_n(b, s_heard[i] > 999u ? 999u : s_heard[i]);
 		o = put_right(o, b, 3);
 		put_n(b, s_ok[i] > 999u ? 999u : s_ok[i]);
@@ -2028,7 +2025,6 @@ static void draw_level(void)
 		o = put_right(o, b, 4);
 		put_n(b, s_fix[i] > 99u ? 99u : s_fix[i]);
 		put_right(o, b, 3);
-		ink(3 + (int)i, i == s_set.mode ? COLOR_RX : COLOR_TEXT);
 	}
 	o = put_n(put(L(7), "BAD "), s_err);
 	o = put(o, "  AUDIO ");
@@ -2039,29 +2035,8 @@ static void draw_level(void)
 	if (s_swing < SWING_MIN)
 		ink(7, COLOR_WARN);
 	say_state(8);
-	tell(9, "1-4 MODE | * CLEAR", COLOR_DIM);
+	foot("1-4 MODE | * CLEAR");
 }
-
-static const char HELP[] =
-	"UP/DN PICK MENU OPEN\n* TO THE MESSAGES\n1 SEND MY BEACON\n2 WRITE  3 TO OTHERS\n4 ALERT FOR THIS ONE\n5 POSITION BY PHONE\n6 QSY ON OTHER SIDE\n"
-	"8 DELETE  9 ALL\n0 SETUP   7 LEVEL\f"
-	"4 WHEN IT IS HEARD:\n NORMAL AS THE SETUP\n ALWAYS AN ALERT\n NEVER AN ALERT\n2 WRITE  8 DELETE IT\n6 QSY: OTHER SIDE,\n 6 AGAIN: GO THERE\nUP/DOWN THE NEXT ONE\nNEW: MENU OPENS IT\f"
-	"MENU OPEN  2 ANSWER\nWAIT  NOT SENT YET\nSENT  NO ACK YET\nACKED IT ARRIVED\nNOACK NOBODY ANSWERS\nREJ   IT WAS REFUSED\nBLN   A BULLETIN\n"
-	"8 DELETE  9 ALL\n* TO THE BEACONS\f"
-	"MENU ANSWER IT, OR\n SEND IT AGAIN AFTER\n NOACK\n2 WRITE AT ONCE\nANSWERS: 1 YOUR OWN,\n 2-7 A READY ONE\n8 DELETE IT\nUP/DOWN THE NEXT ONE\nNEW: MENU AND 2 TOO\f"
-	"2-9 LETTERS: AGAIN\n FOR THE NEXT ONE\n0 SPACE  1 SIGNS\n# LETTERS OR NUMBERS\n* DELETES\nUP/DOWN CHANGE THE\n LAST ONE\nMENU OK  EXIT BACK\f"
-	"* TO THE NEXT PAGE\n2 POSITION, DEGREES\n3 OR AS A LOCATOR\n4 YOUR MAP SYMBOL\n5 TEXT IN THE BEACON\n6 BEACON: MINUTES,\n 0 ONLY BY KEY 1\n"
-	"7 PATH: DIGIPEATERS\n8 THE READY ANSWERS\f"
-	"1 ALL: EACH BEACON\n NEW: NOT HEARD FOR\n THE HOURS OF ROW 2\n MOVED: AS IN ROW 3\n4 MINE CAME BACK\n5 CALLS WITH A RULE\n OF THEIR OWN\n"
-	"6 WHOLE SCREEN, LINE\n7 8 TIME ON SCREEN\f"
-	"1 MODE: COMPARE WITH\n KEY 7 OF THE LISTS\n2 FREQ: SIX DIGITS\n3 AGAIN WITH NO ACK\n4 DELAY: MORE IF NOT\n HEARD\n6 KM OR MILES\n"
-	"8 WHEN TO ASK THE\n PHONE THE POSITION\f"
-	"1 DAY AND TIME, TWO\n DIGITS EACH\nMESSAGES KEEP THEIRS\nWITH THE RADIO OFF.\f"
-	"PUT THE APP APRS NG\nGPS ON THE PHONE,\nTYPE YOUR CALL THERE\nAND START IT. THEN\nPRESS 5 HERE.\nNOTHING TO PAIR.\n"
-	"WHILE IT ASKS, THE\nRECEPTION IS WORSE.\f"
-	"HEARD: PACKETS\nOK: DECODED, AND %\nFIX: MENDED ONES\n1-4 CHOOSE THE MODE\nLOST: OVER 3% IS BAD\nAUDIO: NEAR 0 IS BAD\nBAD: DAMAGED ONES\n* CLEARS THEM\f"
-	"EXIT, THEN 2: IT\nRECEIVES ON THE MAIN\nSCREEN. ALSO WITH\nMODULATION APRS IN\nTHE MENU; FM ENDS IT\nTHE SPEAKER IS OFF.\n"
-	"TURN BLUETOOTH OFF\nIN THE MENU: BETTER\nRECEPTION.";
 
 static unsigned help_for(uint8_t view)
 {
@@ -2085,41 +2060,30 @@ static unsigned help_for(uint8_t view)
 
 static void draw_help(void)
 {
-	const char *t = HELP;
-
-	for (unsigned n = s_help; n; )
-		n -= *t++ == '\f';
-
 	put_n(put(put_n(L(-1), s_help + 1u), "/"), HELPS);
-	for (unsigned r = 0; *t && *t != '\f' && r < 9u; r++) {
-		char *o = L(r);
-
-		while (*t && *t != '\n' && *t != '\f')
-			*o++ = *t++;
-		*o = 0;
-		if (*t == '\n')
-			t++;
-	}
-	tell(9, "UP/DOWN PAGE | EXIT", COLOR_DIM);
+	page(s_help, 0);
+	foot("UP/DOWN PAGE | EXIT");
 }
 
 static void draw_symbols(void)
 {
 	unsigned top = s_sym < 3u ? 0 : s_sym - 3u;
-	const char *y = sy_get(s_sym, 0);
-	char table = y[0], code = y[1], b[SY_NAME], *o;
-	bool alt = table != '/';
+	char b[SY_ROOM], table, code, *o;
+	bool alt;
 
+	sy_get(s_sym, b);
+	table = b[0];
+	code = b[1];
+	alt = table != '/';
 	if (top + ROWS > SY_COUNT)
 		top = SY_COUNT - ROWS;
 	put_n(put(put_n(L(-1), s_sym + 1u), "/"), SY_COUNT);
 	for (unsigned r = 0; r < ROWS; r++) {
-		y = sy_get(top + r, b);
-		o = put_col(put(L(r), top + r == s_sym ? ">" : " "), b, 17);
-		*o++ = y[0] != '/' && s_overlay ? s_overlay : y[0];
-		*o++ = y[1];
+		sy_get(top + r, b);
+		o = put_col(pick(r, top + r == s_sym), b + SY_AT, 17);
+		*o++ = b[0] != '/' && s_overlay ? s_overlay : b[0];
+		*o++ = b[1];
 		*o = 0;
-		ink((int)r, top + r == s_sym ? COLOR_RX : COLOR_TEXT);
 	}
 	if (alt) {
 		o = put(L(7), "1 OVERLAY: ");
@@ -2143,13 +2107,9 @@ static void draw_symbols(void)
 
 static void draw_bt(void)
 {
-	tell(0, "BLUETOOTH IS ON.", COLOR_WARN);
-	put(L(1), "IT TAKES AUDIO AWAY:");
-	put(L(2), "BEACONS AND MESSAGES");
-	put(L(3), "ARE LOST.");
-	put(L(5), "1 TURN IT OFF");
-	put(L(6), "2 LEAVE IT ON");
-	tell(9, "EXIT LEAVE IT ON", COLOR_DIM);
+	page(P_BT, 0);
+	ink(0, COLOR_WARN);
+	foot("EXIT LEAVE IT ON");
 }
 
 static void draw_bye(void)
@@ -2159,9 +2119,9 @@ static void draw_bye(void)
 
 	put(put_n(L(-1), on < BYE_MS / 1000u ? BYE_MS / 1000u - on : 1u), "S");
 	tell(0, "AFTER CLOSING:", COLOR_ACCENT);
-	tell(1, s_keep ? " 1 STOP RECEIVING" : ">1 STOP RECEIVING", s_keep ? COLOR_TEXT : COLOR_RX);
+	put(pick(1, !s_keep), "1 STOP RECEIVING");
 	if (s_mod_id >= 0) {
-		tell(2, s_keep ? ">2 KEEP RECEIVING" : " 2 KEEP RECEIVING", s_keep ? COLOR_RX : COLOR_TEXT);
+		put(pick(2, s_keep), "2 KEEP RECEIVING");
 	} else if (s_mod_two) {
 		put(L(2), "2 NO: TWO APRS APPS");    /* remove the older one from the radio */
 		ink(2, COLOR_WARN);
@@ -2176,8 +2136,7 @@ static void draw_bye(void)
 			tell(7, "TURN BLUETOOTH OFF", COLOR_WARN);
 		}
 	} else {
-		put(L(4), "NOTHING IS RECEIVED");
-		put(L(5), "UNTIL YOU OPEN IT");
+		page(P_STOP, 4);
 		for (unsigned i = 0; i < s_set.msgs; i++)
 			n += (s_list->v.msgs[i].flags & (M_OUT | M_ENDED)) == M_OUT;
 		if (n) {
@@ -2185,8 +2144,7 @@ static void draw_bye(void)
 			ink(6, COLOR_WARN);
 		}
 	}
-	put(L(8), "EXIT OR MENU: OK");
-	put(L(9), "0 BACK TO THE APP");
+	page(P_CLOSE, 8);
 	ink(8, COLOR_DIM);
 	ink(9, COLOR_DIM);
 }
@@ -3307,6 +3265,7 @@ static AppsResult_t key(KEY_Code_t k)
 {
 	int d = KEY_Digit(k), i;
 	bool move = k == KEY_ACT_UP || k == KEY_ACT_DOWN;
+	char y[SY_ROOM];
 
 	if (!s_w)
 		return APPS_EXIT;
@@ -3375,13 +3334,12 @@ static AppsResult_t key(KEY_Code_t k)
 			s_sym = step(k, s_sym, SY_COUNT);
 		else if (d >= 2)
 			s_sym = (uint8_t)sy_letter(s_sym, (unsigned)d);
-		else if (d == 1 && sy_get(s_sym, 0)[0] != '/') {
+		else if (d == 1 && (sy_get(s_sym, y), y[0] != '/')) {
 			char t[2] = { s_overlay, 0 };
 
 			type_text(V_OVER, t);
 		} else if (k == KEY_ACT_MENU) {
-			const char *y = sy_get(s_sym, 0);
-
+			sy_get(s_sym, y);
 			s_tx.symbol = (uint8_t)y[1];
 			s_tx.table = (uint8_t)(y[0] != '/' && s_overlay ? s_overlay : y[0]);
 			changed();

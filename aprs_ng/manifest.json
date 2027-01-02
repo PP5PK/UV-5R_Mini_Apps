@@ -1,11 +1,11 @@
 {
   "name": "APRS NG",
   "title": "APRS NG",
-  "version": "1.15",
+  "version": "1.16",
   "author": "@PP5PK",
   "category": "Digital",
   "description": "APRS on the radio alone, decoded from the receiver's audio inside it, with no wire to solder: the stations heard, messages with ACKs, bulletins, your own beacon, and alerts, in the app or on the main screen as the mode APRS in MODULATION. The position is typed or comes from an Android phone. It transmits ACKs by itself, and beacons if you turn them on. Keep BLUETOOTH off in the radio's menu for the best reception.",
-  "news": "Changed: the clock is at the right end of its line, and the list of messages has the colors of that of beacons. New in 1.14: a clock, set by the phone with APRS NG GPS 1.1 or by hand in the setup, page CLOCK. Messages and stations show when they came, and messages keep it with the radio off",
+  "news": "Smaller, for what comes next: nothing else has changed. New in 1.14: a clock, set by the phone with APRS NG GPS 1.1 or by hand in the setup, page CLOCK",
   "sources": [
     "aprs_ng.c",
     "afsk_rx.c",
@@ -14,6 +14,7 @@
     "ng_alert.c",
     "ng_send.c",
     "ng_symbol.c",
+    "ng_text.c",
     "ng_phone.c",
     "afsk_rx.h",
     "ng_hdlc.h",
@@ -21,6 +22,7 @@
     "ng_alert.h",
     "ng_send.h",
     "ng_symbol.h",
+    "ng_text.h",
     "ng_phone.h"
   ],
   "picture": "aprs_ng.png",
