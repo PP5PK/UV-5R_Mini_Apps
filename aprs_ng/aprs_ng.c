@@ -26,7 +26,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.16"
+#define APP_VERSION "1.17"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -1370,11 +1370,23 @@ static void say_state(int r)                 /* what is wrong, or that it listen
 	}
 }
 
-static bool qsy_line(unsigned r)             /* the frequency that the marked one gives */
+static bool qsy_of(PkQsy *q)                 /* the frequency that the message or station marked gives, if it does */
+{
+	const Packet *p = &s_list->s[marked()].p;
+
+	if (s_alert == A_MSG || s_view == V_MSGS || s_view == V_MSG) {
+		unsigned i = s_alert == A_MSG ? s_al_msg : s_msg;
+
+		return i < s_set.msgs && pk_qsy("", s_list->v.msgs[i].text, s_set.freq, q);
+	}
+	return s_list->n && pk_qsy(p->kind == PK_OBJECT ? p->call : "", p->text, s_set.freq, q);
+}
+
+static bool qsy_line(unsigned r)
 {
 	PkQsy q;
 
-	if (!s_list->n || !pk_qsy(&s_list->s[marked()].p, s_set.freq, &q))
+	if (!qsy_of(&q))
 		return false;
 	put_freq(put(L(r), "6 QSY "), q.rx);
 	if (going()) {
@@ -1392,7 +1404,7 @@ static void draw_foot(const char *keys)
 {
 	unsigned n = unread();
 
-	if (s_view == V_LIST && (!n || going()) && qsy_line(7))
+	if ((s_view != V_LIST || !n || going()) && qsy_line(7))
 		;
 	else if (n && s_view == V_LIST) {
 		put(put_n(L(7), n), " NEW MSG: KEY *");
@@ -1594,8 +1606,14 @@ static void draw_msg(void)
 		r = 4;
 	}
 	(void)wrap(r, 8, m->text);
-	tell(8, deleting() ? "8 AGAIN: DELETE IT" : "2 WRITE  8 DELETE", deleting() ? COLOR_WARN : COLOR_DIM);
-	tell(9, !(m->flags & M_OUT) ? "MENU REPLY|EXIT BACK" : m->flags & (M_LOST | M_REJ) ? "MENU RESEND | EXIT" : "UP/DN NEXT|EXIT BACK", COLOR_DIM);
+	if (deleting() && !going())
+		tell(8, "8 AGAIN: DELETE IT", COLOR_WARN);
+	else if (!qsy_line(8))
+		tell(8, "2 WRITE  8 DELETE", COLOR_DIM);
+	if (going())
+		tell(9, s_w->note, COLOR_ACCENT);
+	else
+		tell(9, !(m->flags & M_OUT) ? "MENU REPLY|EXIT BACK" : m->flags & (M_LOST | M_REJ) ? "MENU RESEND | EXIT" : "UP/DN NEXT|EXIT BACK", COLOR_DIM);
 }
 
 /* what a packet says, from row r to row 8 */
@@ -1700,7 +1718,8 @@ static void draw_alert(void)                 /* any key closes it, MENU opens or
 	if (s_alert == A_MSG) {
 		tell(0, "MESSAGE FROM", COLOR_DIM);
 		big(1, m->call, C_NEW);
-		(void)wrap(4, 9, m->text);
+		if (wrap(4, 9, m->text) < 9u && stays())
+			(void)qsy_line(8);
 		for (unsigned i = 0; i < s_set.msgs; i++)
 			n += !(s_list->v.msgs[i].flags & M_SHOWN);
 		if (stays()) {
@@ -3061,20 +3080,26 @@ static void write_now(void)                  /* the message that is open: a text
 		type_text(V_TEXT, "");
 }
 
+static AppsResult_t qsy_key(void);
 static void alert_key(KEY_Code_t k)
 {
 	uint8_t was = s_alert;
+	PkQsy q;
+	bool hop;
 
 	if (gAppsUptimeMs - s_al_ms < 500u)      /* meant for the screen before */
 		return;
+	hop = was == A_MSG && k == KEY_6 && qsy_of(&q);   /* without a frequency it is a key as any other */
 	alert_end();
 	if (was == A_MSG) {
 		read_msg(s_al_msg);
-		if (k == KEY_ACT_MENU || k == KEY_2) {
+		if (k == KEY_ACT_MENU || k == KEY_2 || hop) {
 			s_msg = s_al_msg;
 			s_view = V_MSG;                  /* EXIT from the replies: the message */
 			if (k == KEY_2)
 				write_now();
+			else if (hop)
+				(void)qsy_key();
 			else
 				write_to(s_list->v.msgs[s_msg].call);
 		}
@@ -3203,10 +3228,9 @@ static AppsResult_t qsy_key(void)
 		return APPS_EXIT;
 	}
 	s_del_ms = 0;
-	if (!s_list->n)
-		return APPS_STAY;
-	mark(marked());                          /* one heard now does not take its place */
-	if (!pk_qsy(&s_list->s[marked()].p, s_set.freq, &q)) {
+	if (s_list->n)
+		mark(marked());                  /* one heard now does not take its place */
+	if (!qsy_of(&q)) {
 		note("NO FREQUENCY IN IT");
 		return APPS_STAY;
 	}
@@ -3294,7 +3318,7 @@ static AppsResult_t key(KEY_Code_t k)
 		delete_key(d);
 		return APPS_STAY;
 	}
-	if (d == 6 && (s_view == V_LIST || s_view == V_STATION))
+	if (d == 6 && s_view <= V_MSG)
 		return qsy_key();
 	if (s_del_ms)
 		s_note = false;

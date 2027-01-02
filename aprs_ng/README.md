@@ -10,13 +10,13 @@ the radio.
 - Stations heard, with distance, direction, speed, altitude, text, and the digipeater or IGate that they came through
 - Messages with ACKs, repeats and quick replies, and bulletins
 - Your own beacon, by hand or by itself, with any APRS symbol and path
-- QSY: the frequency that a beacon gives, on the other side of the radio with one key
+- QSY: the frequency that a beacon or a message gives, on the other side of the radio with one key
 - Alerts for messages and, by your own rules, for beacons
 - Your position typed, as a grid locator, or from an Android phone
 - A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.16, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.17, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -54,7 +54,7 @@ A/B explains the screen that is on.
 | 3 | write to another callsign or service |
 | 4 | the station's alert: NORMAL, ALWAYS or NEVER. Only in the beacons |
 | 5 | ask the phone for the position; once more: stop |
-| 6 | tune the other side to the frequency that the beacon gives; once more: go there, see [QSY](#qsy). Only in the beacons |
+| 6 | tune the other side to the frequency that the beacon or the message gives; once more: go there, see [QSY](#qsy) |
 | 7 | how well it receives, see [Reception](#reception) |
 | 8, twice | delete the one that is marked |
 | 9, twice | delete all in the list |
@@ -66,7 +66,7 @@ The marked one is at the top in large letters, and under the line are those that
 | Where | Keys |
 | --- | --- |
 | An open station | UP / DOWN the next one, and 2, 4, 6 and 8 as in the list |
-| An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 8 as in the list |
+| An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 6 and 8 as in the list |
 | Setup | UP / DOWN and MENU, or the number of the row; `*` for the next page |
 | While you type | `#` changes between letters and numbers, `*` deletes, MENU is OK, EXIT gives up. In letters, key 0 is the space and key 1 has the signs |
 
@@ -111,7 +111,7 @@ An alert turns the screen on and blinks the green LED three times. It has the ca
 the digipeater or IGate that it came through.
 
 - MENU opens the station or the answers to the message, and key 2 writes your own answer at once; any other key closes the alert.
-  With MSG TIME at HOLD these keys are on the screen.
+  With MSG TIME at HOLD these keys are on the screen. Key 6 is for [QSY](#qsy).
 - The bar at the bottom is the time it still has; with MSG TIME at HOLD there is none.
 - A message closed with a key is READ; when its time runs out it stays NEW.
 - Messages for you always give an alert, also from a station with NEVER.
@@ -126,13 +126,14 @@ shared by all.
 
 ## QSY
 
-When the marked station gives a frequency to talk on, the list and the open station show it, such as `6 QSY 146.520`.
+When the marked station or message gives a frequency to talk on, the list and the open one show it, such as `6 QSY 146.520`. So does the alert of
+a new message with MSG TIME at HOLD; key 6 works there in any case.
 
 1. Key 6 tunes the side that is not in use, A or B, and says so: `B 146.610 T88 -600`. The app stays open; it does not receive for the moment
    that this takes.
 2. Key 6 again within 5 seconds closes the app with that side selected, ready for PTT. The app itself never transmits there.
 
-| In the beacon | What is set |
+| In the beacon or message | What is set |
 | --- | --- |
 | `146.520MHz` | the frequency, simplex |
 | `146.610MHz T088 -060` | also the tone, 88.5 Hz on transmit, and the shift, -600 kHz |

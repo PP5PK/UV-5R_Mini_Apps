@@ -72,7 +72,7 @@ int main(void)
 			{ "!2607.00S/04950.00W>220.500 118.10 480.10 14 .52", 0, 0, 0 }, { ">QRV 438.500", 43850000, 0, 0 }, { "!2607.00S/04950.00W>", 0, 0, 0 },
 			{ ";146.61-R *092345z2607.00S/04950.00WrT088 -060 Repetidora", 14661000, 14601000, 88 }, { ";REPETID  *092345z2607.00S/04950.00Wr146.610MHz T088", 14661000, 0, 88 } };
 		for (unsigned i = 0; i < sizeof Q / sizeof Q[0]; i++) {
-			PkQsy q; memset(&q, 0x55, sizeof q); p = go("PP5ABC", "APRS", 0, Q[i].info); int ok = pk_qsy(&p, 14557000, &q);
+			PkQsy q; memset(&q, 0x55, sizeof q); p = go("PP5ABC", "APRS", 0, Q[i].info); int ok = pk_qsy(p.kind == PK_OBJECT ? p.call : "", p.text, 14557000, &q);
 			is(Q[i].info, ok ? (long)q.rx : 0, Q[i].rx); if (ok) { is("tx", q.tx, Q[i].tx); is("tone", q.both ? -q.tone : q.tone, Q[i].tone); }
 		}
 	}
@@ -102,7 +102,7 @@ int main(void)
 		unsigned n = (unsigned)rand() % 120; uint8_t *b = malloc(n ? n : 1);
 		for (unsigned k = 0; k < n; k++) b[k] = (uint8_t)(rand() & (k < 21 ? 0xFE : 0xFF));
 		if (n > 24) { b[13] |= 1; b[16] = (uint8_t)"!=/@`';):>}"[rand() % 11]; if (rand() & 1) for (unsigned k = 17; k < n; k++) b[k] = (uint8_t)(" 0123456789.NSEW/>:}*_!-A="[rand() % 26]); }
-		Packet q; PkMessage r; PkQsy y; pk_parse(b, n, &q, &r); if (pk_qsy(&q, 14557000, &y) && (y.rx < 13600000u || y.rx > 48000000u)) { bad++; puts("WRONG frequency"); } if (strlen(r.text) > 67 || strlen(r.no) > 5) { bad++; puts("WRONG message length"); }
+		Packet q; PkMessage r; PkQsy y; pk_parse(b, n, &q, &r); if (pk_qsy(q.kind == PK_OBJECT ? q.call : "", q.text, 14557000, &y) && (y.rx < 13600000u || y.rx > 48000000u)) { bad++; puts("WRONG frequency"); } if (strlen(r.text) > 67 || strlen(r.no) > 5) { bad++; puts("WRONG message length"); }
 		if (strlen(q.call) >= PK_CALL || strlen(q.via) >= PK_CALL || strlen(q.text) > PK_TEXT || strlen(q.to) >= PK_CALL) { bad++; puts("WRONG length"); }
 		free(b);
 	}

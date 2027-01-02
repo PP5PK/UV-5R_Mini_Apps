@@ -587,15 +587,15 @@ static const char *pk_freq(const char *t, uint32_t skip, uint32_t *f)   /* the f
 	return 0;
 }
 
-int pk_qsy(const Packet *p, uint32_t skip, PkQsy *q)
+int pk_qsy(const char *name, const char *text, uint32_t skip, PkQsy *q)
 {
-	const char *e = p->kind == PK_OBJECT ? pk_freq(p->call, skip, &q->rx) : 0;
+	const char *e = pk_freq(name, skip, &q->rx);
 
 	q->tx = q->tone = q->both = 0;
 	if (e)
-		e = p->text;
+		e = text;
 	else {
-		if (!(e = pk_freq(p->text, skip, &q->rx)))
+		if (!(e = pk_freq(text, skip, &q->rx)))
 			return 0;
 		while (*e == ' ')
 			e++;
