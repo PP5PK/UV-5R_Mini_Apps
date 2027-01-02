@@ -26,7 +26,7 @@
 #include "radio/tones.h"
 #include "store/calib.h"
 
-#define APP_VERSION "1.19"
+#define APP_VERSION "1.20"
 /* Systems from 1.0.29 on. Not with APP_SYSTEM: the Apps page reads only numbers there, and refuses the app on a 1.0.29a. This
  * name came with 1.0.29. */
 #define APP_NEEDS   "SYS_FEATURE_RX_AUDIO"
@@ -43,7 +43,7 @@ extern uint8_t gMonBt;                   /* BLUETOOTH in the radio's menu */
 #define CALLS     20u
 #define SAVE_KEY  0x474E3035u            /* "50NG": the layout of Saved */
 #define SAVE_11   0x474E3034u            /* 1.0 to 1.13: Saved without at */
-#define KEPT_KEY  0x4B4E3041u
+#define KEPT_KEY  0x4B4E3042u
 
 enum { MODE_FIX = 1, MODE_FLAT = 2, MODES = 4 };   /* STD, STD+, FLAT, FLAT+ */
 static const char MODE_NAME[MODES][6] = { "STD", "STD+", "FLAT", "FLAT+" };
@@ -103,11 +103,13 @@ typedef struct {                         /* what the flash keeps */
 _Static_assert(offsetof(Saved, more) == 1892u, "as 0.6 to 0.10 saved it");
 _Static_assert(sizeof(Saved) <= 4076u, "one record of the system's store");
 
+#define TIMES 15u                        /* three columns of five */
 typedef struct {
 	uint32_t ms;                         /* gAppsUptimeMs when it was last heard */
 	uint32_t bcn_ms;                     /* and when with a beacon, if had_bcn */
 	int32_t  ref_lat, ref_lon;           /* where it was at its last alert, if has_ref: MOVED BY counts from there */
 	uint8_t  had_bcn, has_ref;
+	uint32_t at[TIMES];                  /* gAppsUptimeMs of its last beacons, the newest first; 0: none */
 	Packet   p;
 } Station;
 
@@ -183,7 +185,7 @@ static uint8_t  s_al_msg;                /* which message */
 static uint8_t  s_bye_from;              /* the list where EXIT was pressed */
 static uint32_t s_bye_ms;
 static uint8_t  s_page, s_msg, s_call, s_call_top;
-static bool     s_chat;                  /* key * on an open message: all of that station together */
+static bool     s_chat;                  /* key * on an open message: all of that station together; on an open station: its times */
 static uint8_t  s_talk_top;              /* the oldest message that the conversation shows now */
 static bool     s_note;
 static bool     s_mode;                  /* no screen of its own: a mode of the main screen */
@@ -553,6 +555,11 @@ static void beacon(Station *s, const Station *before, const Packet *p)
 	moved = s->p.has_pos && s->has_ref && pk_distance(s->ref_lat, s->ref_lon, s->p.lat, s->p.lon, &way) >= s_set.moved_by * 100u;
 	s->had_bcn = 1;
 	s->bcn_ms = now;
+	if (!again && p->kind != PK_STATUS) {    /* a digipeater's copy is not one more */
+		for (unsigned i = TIMES - 1u; i; i--)
+			s->at[i] = s->at[i - 1u];
+		s->at[0] = now;
+	}
 	if (s_set.call[0] && same(p->call, s_set.call)) {
 		if (s_mode && s_set.own && !again) {
 			char t[22];
@@ -1676,7 +1683,7 @@ static void draw_msg(void)
 			put_age(b, m->ms);
 		put_right(o, b, 5);
 	}
-	ink(0, COLOR_DIM);
+	ink(0, C_GRAY);                          /* as in the list */
 	big(1, m->call, msg_ink(m));
 	if (m->flags & M_OUT) {
 		if (m->flags & M_ACKED)
@@ -1791,13 +1798,30 @@ static void draw_station(void)
 	if (!s_list->n)
 		return;
 	put_n(put(put_n(L(-1), marked() + 1u), "/"), s_list->n);
-	s_clock = 3;                             /* when it was heard, in the row under the callsign */
-	draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
-	if (s_list->zero)
-		put_when(b, clock_at(s->ms));
-	else
-		put_age(b, s->ms);
-	put_right(put_col(L(2), L(2), 16), b, 5);
+	if (s_chat) {
+		big(0, s->p.call, COLOR_RX);
+		tell(2, "LAST BEACONS", C_GRAY);
+		for (unsigned i = 0; i < TIMES && s->at[i]; i++) {   /* down, then the next column */
+			char *o = L(3u + i % 5u);
+
+			if (s_list->zero && gAppsUptimeMs - s->at[i] < 86400000u)
+				put_hour(b, clock_at(s->at[i]));
+			else if (s_list->zero)
+				put_date(b, clock_at(s->at[i]));
+			else
+				put_age(b, s->at[i]);
+			put(put_col(o, o, i / 5u * 8u), b);
+		}
+		(void)qsy_line(8);
+	} else {
+		s_clock = 3;                     /* when it was heard, in the row under the callsign */
+		draw_packet(&s->p, 0, qsy_line(8) ? 7 : 8);
+		if (s_list->zero)
+			put_when(b, clock_at(s->ms));
+		else
+			put_age(b, s->ms);
+		put_right(put_col(L(2), L(2), 16), b, 5);
+	}
 	what = al_listed(s_list->v.calls, s_set.calls, s->p.call);
 	tell(9, going() ? s_w->note : deleting() ? "8 AGAIN: DELETE IT" : what == AL_ALWAYS ? "2 WRITE | 4 ALWAYS" : what == AL_NEVER ? "2 WRITE | 4 NEVER" : "2 WRITE | 4 NORMAL", going() ? COLOR_ACCENT : deleting() ? COLOR_WARN : COLOR_DIM);
 }
@@ -2724,7 +2748,7 @@ static void send_text(const char *to, const char *text)
 __attribute__((noinline)) static void go(uint8_t view)
 {
 	s_del_ms = 0;
-	s_chat &= view != V_MSGS && view != V_LIST;
+	s_chat &= view > V_MSGS;                 /* V_LIST, V_STATION or V_MSGS */
 	s_view = view;
 	s_typed = 0;
 	s_bad = false;
@@ -3208,7 +3232,7 @@ static void alert_key(KEY_Code_t k)
 	if (was == A_MSG) {
 		read_msg(s_al_msg);
 		if (k == KEY_ACT_MENU || k == KEY_2 || hop) {
-			s_chat &= of_talk(s_al_msg);
+			s_chat &= s_view == V_MSG && of_talk(s_al_msg);
 			s_msg = s_al_msg;
 			s_view = V_MSG;                  /* EXIT from the replies: the message */
 			if (k == KEY_2)
@@ -3582,7 +3606,11 @@ static AppsResult_t key(KEY_Code_t k)
 			next_rule(s_list->s[i].p.call);
 		else if (d == 2)
 			write_to(s_list->s[i].p.call);
-		else if (move) {
+		else if (k == KEY_STAR) {
+			mark(i);
+			s_chat = !s_chat;
+			s_full = true;
+		} else if (move) {
 			mark(step(k, (unsigned)i, s_list->n));
 			s_full = true;
 		}

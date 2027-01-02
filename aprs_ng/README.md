@@ -16,7 +16,7 @@ the radio.
 - A clock, set by the phone or by hand: messages and stations have their time
 - Distances in km or miles, and help for each screen on the radio
 
-This is version 1.19, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
+This is version 1.20, by PP5PK, tested on a UV-5R Mini with hardware 1.7 and the NRFB chip.
 
 > [!WARNING]
 > **It transmits by itself while it is open or the mode is on:** an ACK for each message to you, a message of yours again until its ACK comes and, only
@@ -66,7 +66,7 @@ An open station has that too, and under its callsign, at the right, when it was 
 
 | Where | Keys |
 | --- | --- |
-| An open station | UP / DOWN the next one, and 2, 4, 6 and 8 as in the list |
+| An open station | UP / DOWN the next one, 2, 4, 6 and 8 as in the list, and `*` for the [times of its last beacons](#beacons-and-alerts) |
 | An open message | UP / DOWN the next one, MENU to answer it or send it again, 2 to write at once, 6 and 8 as in the list, `*` for the whole [conversation](#messages) |
 | Setup | UP / DOWN and MENU, or the number of the row; `*` for the next page |
 | While you type | `#` changes between letters and numbers, `*` deletes, MENU is OK, EXIT gives up. In letters, key 0 is the space and key 1 has the signs |
@@ -134,6 +134,10 @@ exact callsign wins over one with `*`.
 
 **Your own beacon.** A station that does not move needs one no more often than every 30 minutes; every few minutes is for one on the move. The channel is
 shared by all.
+
+**When a station was heard.** Key `*` on an open station shows the times of its last 15 beacons, the newest first, down each column; `*` again goes back.
+A beacon older than a day has its day in place of the time, and without the clock there are ages. The same beacon by another digipeater within 30 seconds
+is not one more, and a status text is not a beacon. The times are kept as the stations are, only while the radio is on.
 
 ## QSY
 
